@@ -2296,8 +2296,8 @@ dependencies = [
 
 [[package]]
 name = "gguf"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "libc",
@@ -3299,8 +3299,8 @@ dependencies = [
 
 [[package]]
 name = "kernels"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3472,8 +3472,8 @@ dependencies = [
 
 [[package]]
 name = "lunatic-asr"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "model",
@@ -3653,8 +3653,8 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4921,8 +4921,8 @@ dependencies = [
 
 [[package]]
 name = "quant"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "gguf",
@@ -5923,8 +5923,8 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sidecar"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "gguf",
@@ -7824,8 +7824,8 @@ checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 
 [[package]]
 name = "vk"
-version = "0.5.8"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.8#07b477e2b1b4b9abcb18880ba81cfd7eca105a19"
+version = "0.5.9"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
 dependencies = [
  "anyhow",
  "ash",

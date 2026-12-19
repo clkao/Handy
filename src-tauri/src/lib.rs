@@ -459,6 +459,10 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         }
     }
 
+    if let Some(wav) = args.stream_file.clone() {
+        return run_headless_stream(app, args, &wav);
+    }
+
     let Some(wav) = args.transcribe_file.clone() else {
         return 0;
     };
@@ -584,6 +588,120 @@ fn run_headless_transcription(app: &AppHandle, args: &CliArgs) -> i32 {
         println!("text: {}", text);
     }
     0
+}
+
+/// Headless streaming transcription for `--stream-file`: drives the same
+/// `start_stream` -> `StreamRouter::feed` -> `finalize_stream` path the mic
+/// uses, printing each stream-text update as a JSON line to stdout.
+fn run_headless_stream(app: &AppHandle, args: &CliArgs, wav: &std::path::Path) -> i32 {
+    use crate::managers::transcription::StreamTextEvent;
+    use std::time::{Duration, Instant};
+    use tauri::Listener;
+
+    match hound::WavReader::open(wav) {
+        Ok(reader) => {
+            let spec = reader.spec();
+            if spec.sample_rate != 16_000
+                || spec.channels != 1
+                || spec.bits_per_sample != 16
+                || spec.sample_format != hound::SampleFormat::Int
+            {
+                eprintln!(
+                    "error: expected 16 kHz mono 16-bit PCM WAV, got {} Hz / {} ch / {}-bit {:?}",
+                    spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
+                );
+                return 2;
+            }
+        }
+        Err(e) => {
+            eprintln!("error: cannot open {}: {}", wav.display(), e);
+            return 2;
+        }
+    }
+
+    let samples = match crate::audio_toolkit::read_wav_samples(wav) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: failed to read {}: {}", wav.display(), e);
+            return 2;
+        }
+    };
+    let audio_secs = samples.len() as f64 / 16_000.0;
+
+    let tm = app.state::<Arc<TranscriptionManager>>();
+    let model_id = args
+        .model
+        .clone()
+        .unwrap_or_else(|| get_settings(app).selected_model);
+    if model_id.is_empty() {
+        eprintln!("error: no model selected (pass --model or pick one in the app)");
+        return 2;
+    }
+
+    let load_start = Instant::now();
+    if let Err(e) = tm.load_model_with_device(&model_id, args.device_index) {
+        eprintln!("error: load_model('{}') failed: {}", model_id, e);
+        return 1;
+    }
+    let load_ms = load_start.elapsed().as_millis() as u64;
+
+    let started = Instant::now();
+    let listener = app.listen("stream-text-event", move |event| {
+        if let Ok(payload) = serde_json::from_str::<StreamTextEvent>(event.payload()) {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "t_ms": started.elapsed().as_millis() as u64,
+                    "committed": payload.committed,
+                    "tentative": payload.tentative,
+                })
+            );
+        }
+    });
+
+    let router = tm.stream_router();
+    tm.start_stream();
+    for chunk in samples.chunks(8_000) {
+        router.feed(chunk);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let finalize_start = Instant::now();
+    let result = tm.finalize_stream();
+    let finalize_ms = finalize_start.elapsed().as_millis() as u64;
+    app.unlisten(listener);
+
+    match result {
+        Ok(Some(text)) => {
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "model": model_id,
+                        "audio_secs": audio_secs,
+                        "load_ms": load_ms,
+                        "finalize_ms": finalize_ms,
+                        "text": text,
+                    })
+                );
+            } else {
+                println!(
+                    "model={} audio={:.2}s load={}ms finalize={}ms",
+                    model_id, audio_secs, load_ms, finalize_ms
+                );
+                println!("text: {}", text);
+            }
+            0
+        }
+        Ok(None) => {
+            eprintln!("error: the stream produced no text (model may not support streaming)");
+            1
+        }
+        Err(e) => {
+            eprintln!("error: finalize_stream failed: {}", e);
+            1
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -747,8 +865,10 @@ pub fn run(cli_args: CliArgs) {
 
     // The headless path must run as its own instance (see the single-instance
     // note below), not forward to an already-running app.
-    let headless_mode =
-        cli_args.transcribe_file.is_some() || cli_args.list_devices || cli_args.list_models;
+    let headless_mode = cli_args.transcribe_file.is_some()
+        || cli_args.stream_file.is_some()
+        || cli_args.list_devices
+        || cli_args.list_models;
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()

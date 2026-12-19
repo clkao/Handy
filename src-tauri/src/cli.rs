@@ -34,6 +34,12 @@ pub struct CliArgs {
     #[arg(short = 'f', long, value_name = "WAV")]
     pub transcribe_file: Option<PathBuf>,
 
+    /// Stream this WAV (16 kHz mono) through the live-preview path headlessly
+    /// and exit: feeds 0.5 s chunks to the streaming worker (Lunatic AsrStream),
+    /// prints each stream-text update as a JSON line, then the final text.
+    #[arg(long, value_name = "WAV")]
+    pub stream_file: Option<PathBuf>,
+
     /// Model id to load for --transcribe-file (default: the selected model).
     #[arg(long)]
     pub model: Option<String>,
