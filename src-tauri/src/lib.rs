@@ -675,6 +675,8 @@ fn run_headless_stream(app: &AppHandle, args: &CliArgs, wav: &std::path::Path) -
                     "t_ms": started_tl.elapsed().as_millis() as u64,
                     "translation": payload.committed,
                     "translation_tentative": payload.tentative,
+                    "asr_ms": payload.latency.map(|l| l.asr_ms),
+                    "mt_ms": payload.latency.map(|l| l.mt_ms),
                 })
             );
         }
@@ -991,7 +993,10 @@ pub fn run(cli_args: CliArgs) {
             // (runtime-only, same as --debug). It overrides the persisted
             // caption_translate* settings when present. Applies to the headless
             // and GUI paths alike, so it is set before the headless early return.
-            if cli_args.caption_translate {
+            if cli_args.caption_mode {
+                translate::set_cli_caption_mode(true);
+            }
+            if cli_args.caption_translate || cli_args.caption_mode {
                 let settings = get_settings(app.handle());
                 translate::set_cli_override(translate::TranslateConfig {
                     base_url: cli_args

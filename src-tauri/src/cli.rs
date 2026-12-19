@@ -67,6 +67,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub json: bool,
 
+    /// Caption mode for this run: continuous listening — the transcribe
+    /// shortcut toggles the session (no push-to-talk) and the live overlay
+    /// shows the caption card with provisional translation and latencies.
+    /// Implies --caption-translate. Runtime-only (not persisted).
+    #[arg(long)]
+    pub caption_mode: bool,
+
     /// Enable live caption translation for this run: translate the streaming
     /// transcript with the local Hy-MT3 server (`lunatic-local serve`) and
     /// emit `stream-translation-event`s. Runtime-only (not persisted).

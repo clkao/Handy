@@ -66,15 +66,27 @@ pub struct StreamTextEvent {
     pub tentative: String,
 }
 
+/// EWMA latencies shown in the caption card (milliseconds).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+pub struct CaptionLatency {
+    /// From a sentence's words first showing up as ASR partial text to the
+    /// moment the ASR commits it.
+    pub asr_ms: f64,
+    /// One translation request (sentence commit to committed translation).
+    pub mt_ms: f64,
+}
+
 /// Live caption translation emitted alongside [`StreamTextEvent`] when caption
 /// translation is enabled. `committed` is the translation of the
-/// sentence-committed source; `tentative` is the in-flight translation of the
-/// current sentence (empty for the sentence-boundary implementation, which
-/// only emits a sentence once it is fully translated).
+/// sentence-committed source; `tentative` is the draft translation of the
+/// in-progress (uncommitted) sentence, or the in-flight translation of a
+/// sentence being committed.
 #[derive(Clone, Debug, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct StreamTranslationEvent {
     pub committed: String,
     pub tentative: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency: Option<CaptionLatency>,
 }
 
 /// Phase of the streaming overlay card, emitted to drive its UI state.
@@ -868,10 +880,12 @@ impl TranscriptionManager {
         // the persisted settings; the thread emits its own events.
         let translate_cfg = crate::translate::cli_override().or_else(|| {
             let settings = get_settings(&self.app_handle);
-            settings.caption_translate.then(|| crate::translate::TranslateConfig {
-                base_url: settings.caption_translate_url.clone(),
-                target_lang: settings.caption_translate_lang.clone(),
-                glossary: settings.caption_translate_glossary.clone(),
+            (settings.caption_translate || settings.caption_mode).then(|| {
+                crate::translate::TranslateConfig {
+                    base_url: settings.caption_translate_url.clone(),
+                    target_lang: settings.caption_translate_lang.clone(),
+                    glossary: settings.caption_translate_glossary.clone(),
+                }
             })
         });
         if let Some(previous) = self.caption_translator.lock().unwrap().take() {
@@ -1293,7 +1307,7 @@ impl TranscriptionManager {
         // after the last committed snapshot arrives here), then take its final
         // translation.
         if let Some(translator) = self.caption_translator.lock().unwrap().take() {
-            translator.update(&raw_text);
+            translator.update(&raw_text, "");
             let translated = translator.finalize();
             info!(
                 "Caption translation finalized: {} chars",
@@ -1331,10 +1345,11 @@ impl TranscriptionManager {
             tentative: tentative.to_string(),
         }
         .emit(&self.app_handle);
-        // Feed the caption translator with the committed snapshot (it splits
-        // complete sentences and translates them off the ASR thread).
+        // Feed the caption translator with the committed snapshot + tentative
+        // tail (it splits complete sentences and translates them off the ASR
+        // thread).
         if let Some(translator) = self.caption_translator.lock().unwrap().as_ref() {
-            translator.update(committed);
+            translator.update(committed, tentative);
         }
     }
 

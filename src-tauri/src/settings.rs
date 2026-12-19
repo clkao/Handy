@@ -399,6 +399,11 @@ pub struct AppSettings {
     /// local Hy-MT3 server (`lunatic-local serve`) and show it in the overlay.
     #[serde(default)]
     pub caption_translate: bool,
+    /// Caption mode: continuous listening. The transcribe shortcut toggles a
+    /// session (no push-to-talk release stopping it) and the live overlay
+    /// shows the caption card (rolling lines, provisional draft, latencies).
+    #[serde(default)]
+    pub caption_mode: bool,
     /// Target language for caption translation, as written in the instruction.
     #[serde(default = "default_caption_translate_lang")]
     pub caption_translate_lang: String,
@@ -921,6 +926,7 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         caption_translate: false,
+        caption_mode: false,
         caption_translate_lang: default_caption_translate_lang(),
         caption_translate_glossary: String::new(),
         caption_translate_url: default_caption_translate_url(),

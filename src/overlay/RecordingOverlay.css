@@ -266,12 +266,33 @@
 .stext-cap .tentative {
   color: inherit;
 }
-/* Caption translation line (Hy-MT3): upright and heavier than the source. */
-.stext-cap p.stranslation {
-  margin: 6px 0 0;
+/* Caption translation block (Hy-MT3): previous sentence, active line, latencies. */
+.stext-cap .stranslation {
+  margin: 8px 0 0;
   font-style: normal;
-  font-weight: 600;
   color: var(--color-text);
+}
+.stext-cap .stranslation p {
+  margin: 0;
+}
+.stext-cap .stranslation-prev {
+  font-size: 0.82em;
+  font-weight: 500;
+  opacity: 0.5;
+}
+.stext-cap .stranslation-cur {
+  font-weight: 600;
+}
+.stext-cap .stranslation .tentative {
+  opacity: 0.55;
+}
+.stext-cap .slatency {
+  margin-top: 4px;
+  font-size: 0.72em;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.45;
+  letter-spacing: 0;
 }
 .scaret {
   display: inline-block;

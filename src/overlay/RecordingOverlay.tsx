@@ -19,6 +19,19 @@ type OverlayState = "recording" | "streaming" | "transcribing" | "processing";
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
 const WAVE_BARS = 9;
 
+/** Split a committed translation into sentences so the caption card can show
+ * the previous line above the active one (WLK caption-display style). */
+function splitTranslationSentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+|(?<=[。！？])/u)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+function fmtSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
 const RecordingOverlay: React.FC = () => {
   const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(false);
@@ -33,7 +46,11 @@ const RecordingOverlay: React.FC = () => {
     tentative: "",
   });
   const [streamTranslation, setStreamTranslation] =
-    useState<StreamTranslationEvent>({ committed: "", tentative: "" });
+    useState<StreamTranslationEvent>({
+      committed: "",
+      tentative: "",
+      latency: null,
+    });
   const [phase, setPhase] = useState<StreamPhase>("listening");
   const [workKind, setWorkKind] = useState<StreamWorkKind>("transcribing");
   const [elapsed, setElapsed] = useState(0);
@@ -67,7 +84,7 @@ const RecordingOverlay: React.FC = () => {
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
           setStreamText({ committed: "", tentative: "" });
-          setStreamTranslation({ committed: "", tentative: "" });
+          setStreamTranslation({ committed: "", tentative: "", latency: null });
         }
 
         await syncLanguageFromSettings();
@@ -251,6 +268,21 @@ const RecordingOverlay: React.FC = () => {
     const open = hasText;
     const collapsed = working && !hasText;
 
+    // Caption card: previous committed sentence above the active line; the
+    // active line is the latest committed sentence plus the provisional draft.
+    const tlSentences = streamTranslation.committed
+      ? splitTranslationSentences(streamTranslation.committed)
+      : [];
+    const tlPrev =
+      tlSentences.length > 1 ? tlSentences[tlSentences.length - 2] : "";
+    const tlCur =
+      tlSentences.length > 0 ? tlSentences[tlSentences.length - 1] : "";
+    const tlLatency = streamTranslation.latency;
+    const hasTranslation =
+      tlPrev.length > 0 ||
+      tlCur.length > 0 ||
+      streamTranslation.tentative.length > 0;
+
     return (
       <div dir={direction} className={`ov-stage ${position}`}>
         <div
@@ -275,18 +307,24 @@ const RecordingOverlay: React.FC = () => {
                       capturing, and a static spinner conveys the work. */}
                   {!working && <span className="scaret" />}
                 </p>
-                {(streamTranslation.committed ||
-                  streamTranslation.tentative) && (
-                  <p className="stranslation">
-                    <span className="committed">
-                      {streamTranslation.committed
-                        ? streamTranslation.committed + " "
-                        : ""}
-                    </span>
-                    <span className="tentative">
-                      {streamTranslation.tentative}
-                    </span>
-                  </p>
+                {hasTranslation && (
+                  <div className="stranslation">
+                    {tlPrev && <p className="stranslation-prev">{tlPrev}</p>}
+                    <p className="stranslation-cur">
+                      <span className="committed">
+                        {tlCur ? tlCur + " " : ""}
+                      </span>
+                      <span className="tentative">
+                        {streamTranslation.tentative}
+                      </span>
+                    </p>
+                  </div>
+                )}
+                {hasTranslation && tlLatency && (
+                  <div className="slatency">
+                    asr {fmtSeconds(tlLatency.asr_ms)} · mt{" "}
+                    {fmtSeconds(tlLatency.mt_ms)}
+                  </div>
                 )}
               </div>
             </div>

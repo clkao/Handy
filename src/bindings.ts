@@ -962,6 +962,12 @@ selected_channel?: number | null; clamshell_microphone?: string | null; selected
  */
 caption_translate?: boolean; 
 /**
+ * Caption mode: continuous listening. The transcribe shortcut toggles a
+ * session (no push-to-talk release stopping it) and the live overlay
+ * shows the caption card (rolling lines, provisional draft, latencies).
+ */
+caption_mode?: boolean; 
+/**
  * Target language for caption translation, as written in the instruction.
  */
 caption_translate_lang?: string; 
@@ -996,6 +1002,19 @@ export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type AutoSubmitKey = "enter" | "ctrl_enter" | "cmd_enter"
 export type AvailableAccelerators = { transcribe: string[]; ort: string[]; gpu_devices: GpuDeviceOption[] }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
+/**
+ * EWMA latencies shown in the caption card (milliseconds).
+ */
+export type CaptionLatency = { 
+/**
+ * From a sentence's words first showing up as ASR partial text to the
+ * moment the ASR commits it.
+ */
+asr_ms: number; 
+/**
+ * One translation request (sentence commit to committed translation).
+ */
+mt_ms: number }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 export type CustomSounds = { start: boolean; stop: boolean }
 export type EngineType = 
@@ -1137,11 +1156,11 @@ export type StreamTextEvent = { committed: string; tentative: string }
 /**
  * Live caption translation emitted alongside [`StreamTextEvent`] when caption
  * translation is enabled. `committed` is the translation of the
- * sentence-committed source; `tentative` is the in-flight translation of the
- * current sentence (empty for the sentence-boundary implementation, which
- * only emits a sentence once it is fully translated).
+ * sentence-committed source; `tentative` is the draft translation of the
+ * in-progress (uncommitted) sentence, or the in-flight translation of a
+ * sentence being committed.
  */
-export type StreamTranslationEvent = { committed: string; tentative: string }
+export type StreamTranslationEvent = { committed: string; tentative: string; latency?: CaptionLatency | null }
 /**
  * Semantic kind of "working" phase, used to localize the spinner label.
  */

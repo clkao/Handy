@@ -5,6 +5,16 @@
 //! (`lunatic-local serve` running Hy-MT3-1.8B) and emits
 //! [`StreamTranslationEvent`]s that the overlay renders under the source line.
 //!
+//! Two levels of output, both in the same event:
+//! - `committed`: translations of sentences the ASR has committed;
+//! - `tentative`: a draft translation of the current, still-uncommitted
+//!   sentence (the ASR `partial` tail plus any committed-but-unpunctuated
+//!   remainder), refreshed at most every [`DRAFT_MIN_INTERVAL`].
+//!
+//! The event also carries EWMA latencies: `asr_ms` (from the first appearance
+//! of a sentence's words as partial text to the moment it commits) and `mt_ms`
+//! (one translation request).
+//!
 //! The prompt is built so the instruction (+ optional glossary) is a fixed
 //! prefix and the source text comes last: the server reuses the matching
 //! token prefix from the previous request (`cached_tokens`), which makes
@@ -15,19 +25,20 @@
 //! commit boundary and an alignment table; see
 //! `_work/lunatic-alignatt-requirement.md` for the attention API that needs.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use log::{debug, warn};
 use futures_util::StreamExt;
+use log::{debug, warn};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
-use crate::managers::transcription::StreamTranslationEvent;
+use crate::managers::transcription::{CaptionLatency, StreamTranslationEvent};
 
 /// Upper bound for a single sentence translation (connect fails fast when the
 /// server is not running; a slow sentence is abandoned rather than blocking
@@ -36,10 +47,20 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_TOKENS: u32 = 256;
 const FINALIZE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Minimum spacing between two draft (tentative) translation requests.
+const DRAFT_MIN_INTERVAL: Duration = Duration::from_millis(250);
+/// Drafts shorter than this (trimmed) are skipped.
+const DRAFT_MIN_CHARS: usize = 4;
+/// EWMA smoothing factor for the latency readout (same as the WLK captioning).
+const EWMA_ALPHA: f64 = 0.3;
 
 /// Runtime-only override from the `--caption-translate` CLI flags (same
 /// runtime-only semantics as `--debug`: not persisted to settings).
 static CLI_OVERRIDE: Mutex<Option<TranslateConfig>> = Mutex::new(None);
+
+/// Runtime-only `--caption-mode` flag: continuous captioning (the transcribe
+/// shortcut toggles the session instead of push-to-talk).
+static CLI_CAPTION_MODE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 pub struct TranslateConfig {
@@ -80,6 +101,14 @@ pub fn set_cli_override(cfg: TranslateConfig) {
 
 pub fn cli_override() -> Option<TranslateConfig> {
     CLI_OVERRIDE.lock().unwrap().clone()
+}
+
+pub fn set_cli_caption_mode(on: bool) {
+    CLI_CAPTION_MODE.store(on, Ordering::Relaxed);
+}
+
+pub fn cli_caption_mode() -> bool {
+    CLI_CAPTION_MODE.load(Ordering::Relaxed)
 }
 
 #[derive(Deserialize)]
@@ -157,38 +186,72 @@ async fn translate_streaming_async<F: FnMut(&str)>(
     Ok(out.trim().to_string())
 }
 
-fn emit_translation(app: &AppHandle, committed: &str, tentative: &str) {
+#[derive(Default, Clone, Copy)]
+struct LatencyEwma {
+    asr_s: Option<f64>,
+    mt_s: Option<f64>,
+}
+
+impl LatencyEwma {
+    fn record(prev: Option<f64>, sample: f64) -> Option<f64> {
+        Some(match prev {
+            None => sample,
+            Some(p) => p + EWMA_ALPHA * (sample - p),
+        })
+    }
+
+    fn record_asr(&mut self, sample: f64) {
+        self.asr_s = Self::record(self.asr_s, sample);
+    }
+
+    fn record_mt(&mut self, sample: f64) {
+        self.mt_s = Self::record(self.mt_s, sample);
+    }
+
+    fn snapshot(&self) -> CaptionLatency {
+        CaptionLatency {
+            asr_ms: self.asr_s.unwrap_or(0.0) * 1000.0,
+            mt_ms: self.mt_s.unwrap_or(0.0) * 1000.0,
+        }
+    }
+}
+
+fn emit_translation(app: &AppHandle, committed: &str, tentative: &str, latency: &LatencyEwma) {
     let _ = StreamTranslationEvent {
         committed: committed.to_string(),
         tentative: tentative.to_string(),
+        latency: Some(latency.snapshot()),
     }
     .emit(app);
 }
 
 /// Translate one segment on the calling thread (blocking), streaming the
-/// tentative text into the event bus. Returns `None` on failure (logged).
+/// tentative text into the event bus. Returns `(text, elapsed)` or `None` on
+/// failure (logged).
 fn translate_segment(
     client: &reqwest::Client,
     cfg: &TranslateConfig,
     app: &AppHandle,
     source: &str,
     committed_so_far: &str,
-) -> Option<String> {
+    latency: &LatencyEwma,
+) -> Option<(String, Duration)> {
     let started = Instant::now();
     let result = tauri::async_runtime::block_on(translate_streaming_async(
         client, cfg, source, |acc| {
-            emit_translation(app, committed_so_far, acc);
+            emit_translation(app, committed_so_far, acc, latency);
         },
     ));
+    let elapsed = started.elapsed();
     match result {
         Ok(text) => {
             debug!(
                 "caption-translate: {} chars in {} ms -> {} chars",
                 source.chars().count(),
-                started.elapsed().as_millis(),
+                elapsed.as_millis(),
                 text.chars().count()
             );
-            Some(text)
+            Some((text, elapsed))
         }
         Err(e) => {
             warn!("caption translate failed: {}", e);
@@ -232,9 +295,18 @@ fn split_first_sentence(s: &str) -> Option<(String, String)> {
     None
 }
 
+/// The source text of the in-progress sentence: the committed-but-unfinished
+/// remainder followed by the ASR's tentative tail.
+fn draft_source(pending: &str, tentative: &str) -> String {
+    let mut s = String::with_capacity(pending.len() + tentative.len());
+    s.push_str(pending);
+    s.push_str(tentative);
+    s.trim().to_string()
+}
+
 enum CaptionCmd {
-    /// Append-only snapshot of the ASR committed text.
-    Committed(String),
+    /// Append-only snapshot of the ASR committed text plus the tentative tail.
+    Update { committed: String, tentative: String },
     /// Flush the remaining source and reply with the final translation.
     Finalize(mpsc::Sender<String>),
     Cancel,
@@ -256,11 +328,13 @@ impl CaptionTranslator {
         Self { tx, handle }
     }
 
-    /// Feed the current committed ASR text (append-only snapshots).
-    pub fn update(&self, committed: &str) {
-        let _ = self
-            .tx
-            .send(CaptionCmd::Committed(committed.to_string()));
+    /// Feed the current committed ASR text (append-only snapshot) and the
+    /// tentative tail.
+    pub fn update(&self, committed: &str, tentative: &str) {
+        let _ = self.tx.send(CaptionCmd::Update {
+            committed: committed.to_string(),
+            tentative: tentative.to_string(),
+        });
     }
 
     /// Translate whatever is left and return the full translation.
@@ -302,58 +376,151 @@ fn translator_thread(app: AppHandle, cfg: TranslateConfig, rx: mpsc::Receiver<Ca
 
     // Source text already consumed (the append-only prefix of the snapshots).
     let mut consumed = String::new();
-    // Source text after the last complete sentence (translated at finalize).
+    // Committed source text after the last complete sentence.
     let mut pending = String::new();
+    // Latest tentative tail (the ASR partial, uncommitted).
+    let mut tentative = String::new();
     // Committed translation so far.
     let mut translated = String::new();
+    // The draft (tentative) translation: source it was made from and its text.
+    let mut draft_src = String::new();
+    let mut last_draft_at: Option<Instant> = None;
+    // When the current sentence's words first showed up as tentative text.
+    let mut asr_started: Option<Instant> = None;
+    let mut latency = LatencyEwma::default();
 
-    loop {
-        match rx.recv() {
-            Ok(CaptionCmd::Committed(snapshot)) => {
-                let new_text = if let Some(rest) = snapshot.strip_prefix(consumed.as_str()) {
-                    rest.to_string()
-                } else {
-                    // Not an append-only snapshot (should not happen): resync.
-                    consumed.clear();
-                    pending.clear();
-                    translated.clear();
-                    snapshot.clone()
-                };
-                if !new_text.is_empty() {
-                    consumed.push_str(&new_text);
-                    pending.push_str(&new_text);
+    /// Handle one Update: append newly committed text, translate any complete
+    /// sentences, then (if due) refresh the draft of the in-progress sentence.
+    macro_rules! handle_update {
+        ($committed:expr, $tentative:expr) => {{
+            let snapshot: String = $committed;
+            let tail: String = $tentative;
+            let new_text = if let Some(rest) = snapshot.strip_prefix(consumed.as_str()) {
+                rest.to_string()
+            } else {
+                // Not an append-only snapshot (should not happen): resync.
+                consumed.clear();
+                pending.clear();
+                translated.clear();
+                draft_src.clear();
+                snapshot.clone()
+            };
+            if !new_text.is_empty() {
+                consumed.push_str(&new_text);
+                pending.push_str(&new_text);
+            }
+            tentative = tail;
+            if asr_started.is_none()
+                && (!pending.trim().is_empty() || !tentative.trim().is_empty())
+            {
+                asr_started = Some(Instant::now());
+            }
+            let mut changed = false;
+            while let Some((sentence, rest)) = split_first_sentence(&pending) {
+                pending = rest;
+                let sentence = sentence.trim().to_string();
+                if sentence.is_empty() {
+                    continue;
                 }
-                let mut changed = false;
-                while let Some((sentence, rest)) = split_first_sentence(&pending) {
-                    pending = rest;
-                    let sentence = sentence.trim();
-                    if sentence.is_empty() {
-                        continue;
+                if let Some((t, elapsed)) = translate_segment(
+                    &client,
+                    &cfg,
+                    &app,
+                    &sentence,
+                    &translated,
+                    &latency,
+                ) {
+                    append_translation(&mut translated, &t);
+                    latency.record_mt(elapsed.as_secs_f64());
+                    if let Some(started) = asr_started.take() {
+                        latency.record_asr(started.elapsed().as_secs_f64());
                     }
-                    if let Some(t) =
-                        translate_segment(&client, &cfg, &app, sentence, &translated)
-                    {
-                        append_translation(&mut translated, &t);
-                        changed = true;
-                    }
-                }
-                if changed {
-                    emit_translation(&app, &translated, "");
+                    changed = true;
+                    // The sentence that turned into a committed translation is
+                    // no longer the draft; force a fresh draft for the rest.
+                    draft_src.clear();
                 }
             }
+            if changed {
+                emit_translation(&app, &translated, "", &latency);
+            }
+
+            // Draft translation of the in-progress sentence (provisional
+            // caption), refreshed at most every DRAFT_MIN_INTERVAL.
+            let src = draft_source(&pending, &tentative);
+            let due = src != draft_src
+                && src.chars().count() >= DRAFT_MIN_CHARS
+                && last_draft_at.map_or(true, |t| t.elapsed() >= DRAFT_MIN_INTERVAL);
+            if due {
+                last_draft_at = Some(Instant::now());
+                if let Some((t, elapsed)) =
+                    translate_segment(&client, &cfg, &app, &src, &translated, &latency)
+                {
+                    latency.record_mt(elapsed.as_secs_f64());
+                    draft_src = src;
+                    emit_translation(&app, &translated, &t, &latency);
+                }
+            } else if src.is_empty() && !draft_src.is_empty() {
+                draft_src.clear();
+                emit_translation(&app, &translated, "", &latency);
+            }
+        }};
+    }
+
+    loop {
+        // Wait for a command, waking early when a throttled draft is due.
+        let wait = {
+            let src = draft_source(&pending, &tentative);
+            let draft_due = src != draft_src && src.chars().count() >= DRAFT_MIN_CHARS;
+            if draft_due {
+                last_draft_at
+                    .map(|t| DRAFT_MIN_INTERVAL.saturating_sub(t.elapsed()))
+                    .unwrap_or(Duration::ZERO)
+            } else {
+                Duration::from_millis(250)
+            }
+        };
+        match rx.recv_timeout(wait) {
+            Ok(CaptionCmd::Update {
+                committed,
+                tentative: tail,
+            }) => {
+                handle_update!(committed, tail);
+            }
             Ok(CaptionCmd::Finalize(reply)) => {
-                let tail = pending.trim().to_string();
+                let tail = draft_source(&pending, &tentative);
                 pending.clear();
+                tentative.clear();
                 if !tail.is_empty() {
-                    if let Some(t) = translate_segment(&client, &cfg, &app, &tail, &translated) {
+                    if let Some((t, elapsed)) =
+                        translate_segment(&client, &cfg, &app, &tail, &translated, &latency)
+                    {
                         append_translation(&mut translated, &t);
+                        latency.record_mt(elapsed.as_secs_f64());
                     }
                 }
-                emit_translation(&app, &translated, "");
+                emit_translation(&app, &translated, "", &latency);
                 let _ = reply.send(translated.clone());
                 break;
             }
-            Ok(CaptionCmd::Cancel) | Err(_) => break,
+            Ok(CaptionCmd::Cancel) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // No new input: refresh a due draft (throttled).
+                let src = draft_source(&pending, &tentative);
+                let due = src != draft_src
+                    && src.chars().count() >= DRAFT_MIN_CHARS
+                    && last_draft_at.map_or(true, |t| t.elapsed() >= DRAFT_MIN_INTERVAL);
+                if due {
+                    last_draft_at = Some(Instant::now());
+                    if let Some((t, elapsed)) =
+                        translate_segment(&client, &cfg, &app, &src, &translated, &latency)
+                    {
+                        latency.record_mt(elapsed.as_secs_f64());
+                        draft_src = src;
+                        emit_translation(&app, &translated, &t, &latency);
+                    }
+                }
+            }
         }
     }
 }
@@ -401,5 +568,12 @@ mod tests {
         let (s, rest) = split_first_sentence("今天天氣很好。明天會下雨").unwrap();
         assert_eq!(s, "今天天氣很好。");
         assert_eq!(rest, "明天會下雨");
+    }
+
+    #[test]
+    fn draft_source_joins_pending_and_tail() {
+        assert_eq!(draft_source("今天天氣", "很好。"), "今天天氣很好。");
+        assert_eq!(draft_source("Hello", " world"), "Hello world");
+        assert_eq!(draft_source("", "   "), "");
     }
 }
