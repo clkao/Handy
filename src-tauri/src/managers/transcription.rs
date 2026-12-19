@@ -99,6 +99,9 @@ pub enum StreamPhase {
     Listening,
     /// Finalizing or post-processing — show a spinner.
     Working,
+    /// Done: the final text (and translation) is in place and the card is
+    /// being held for reading before it hides. No spinner, no listening row.
+    Done,
 }
 
 /// Semantic kind of "working" phase, used to localize the spinner label.
@@ -1315,6 +1318,15 @@ impl TranscriptionManager {
             );
         }
 
+        // Put the final source text in the card (the stream worker does not
+        // emit a last StreamTextEvent on finalize, so the tail shown in the
+        // card would otherwise stop at the last committed snapshot).
+        let _ = StreamTextEvent {
+            committed: filtered.clone(),
+            tentative: String::new(),
+        }
+        .emit(&self.app_handle);
+
         self.maybe_unload_immediately("streaming transcription");
         Ok(Some(filtered))
     }
@@ -1335,6 +1347,16 @@ impl TranscriptionManager {
         let _ = StreamPhaseEvent {
             phase: StreamPhase::Working,
             kind: Some(kind),
+        }
+        .emit(&self.app_handle);
+    }
+
+    /// Switch the streaming overlay card to the post-result hold phase (no
+    /// spinner, no listening row; the card stays until it is hidden).
+    pub fn emit_stream_done(&self) {
+        let _ = StreamPhaseEvent {
+            phase: StreamPhase::Done,
+            kind: None,
         }
         .emit(&self.app_handle);
     }

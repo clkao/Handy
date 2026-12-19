@@ -806,6 +806,24 @@ impl ShortcutAction for TranscribeAction {
                                 }
                             }
 
+                            if use_streaming_overlay {
+                                tm.emit_stream_done();
+                            }
+
+                            // Caption translation: hold the card after the
+                            // result so the final translation can be read.
+                            let hold_ms = {
+                                let settings = get_settings(&ah);
+                                let caption_on = crate::translate::cli_override().is_some()
+                                    || settings.caption_translate
+                                    || settings.caption_mode;
+                                if caption_on && use_streaming_overlay {
+                                    settings.caption_hold_ms
+                                } else {
+                                    0
+                                }
+                            };
+
                             if processed.final_text.is_empty() {
                                 utils::hide_recording_overlay(&ah);
                                 change_tray_icon(&ah, TrayIconState::Idle);
@@ -832,8 +850,21 @@ impl ShortcutAction for TranscribeAction {
                                             let _ = ah_clone.emit("paste-error", ());
                                         }
                                     }
-                                    utils::hide_recording_overlay(&ah_clone);
                                     change_tray_icon(&ah_clone, TrayIconState::Idle);
+                                    if hold_ms > 0 {
+                                        let ah_hold = ah_clone.clone();
+                                        let rm_hold = Arc::clone(&rm_for_paste);
+                                        std::thread::spawn(move || {
+                                            std::thread::sleep(Duration::from_millis(hold_ms));
+                                            // A new recording started during the hold:
+                                            // don't hide the new card.
+                                            if !rm_hold.is_recording() {
+                                                utils::hide_recording_overlay(&ah_hold);
+                                            }
+                                        });
+                                    } else {
+                                        utils::hide_recording_overlay(&ah_clone);
+                                    }
                                 })
                                 .unwrap_or_else(|e| {
                                     error!("Failed to run paste on main thread: {:?}", e);

@@ -414,6 +414,10 @@ pub struct AppSettings {
     /// Base URL of the OpenAI-compatible translation server.
     #[serde(default = "default_caption_translate_url")]
     pub caption_translate_url: String,
+    /// How long the caption card stays visible after the transcription ends
+    /// (when caption translation is on), so the last line can be read.
+    #[serde(default = "default_caption_hold_ms")]
+    pub caption_hold_ms: u64,
     #[serde(default)]
     pub custom_words: Vec<String>,
     #[serde(default)]
@@ -585,6 +589,10 @@ fn default_caption_translate_lang() -> String {
 
 fn default_caption_translate_url() -> String {
     "http://127.0.0.1:18090".to_string()
+}
+
+fn default_caption_hold_ms() -> u64 {
+    3500
 }
 
 fn default_word_correction_threshold() -> f64 {
@@ -930,6 +938,7 @@ pub fn get_default_settings() -> AppSettings {
         caption_translate_lang: default_caption_translate_lang(),
         caption_translate_glossary: String::new(),
         caption_translate_url: default_caption_translate_url(),
+        caption_hold_ms: default_caption_hold_ms(),
         custom_words: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),
