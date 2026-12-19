@@ -7,6 +7,7 @@ import type {
   StreamPhase,
   StreamPhaseEvent,
   StreamTextEvent,
+  StreamTranslationEvent,
   StreamWorkKind,
 } from "@/bindings";
 import i18n, { syncLanguageFromSettings } from "@/i18n";
@@ -31,6 +32,8 @@ const RecordingOverlay: React.FC = () => {
     committed: "",
     tentative: "",
   });
+  const [streamTranslation, setStreamTranslation] =
+    useState<StreamTranslationEvent>({ committed: "", tentative: "" });
   const [phase, setPhase] = useState<StreamPhase>("listening");
   const [workKind, setWorkKind] = useState<StreamWorkKind>("transcribing");
   const [elapsed, setElapsed] = useState(0);
@@ -64,6 +67,7 @@ const RecordingOverlay: React.FC = () => {
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
           setStreamText({ committed: "", tentative: "" });
+          setStreamTranslation({ committed: "", tentative: "" });
         }
 
         await syncLanguageFromSettings();
@@ -115,6 +119,13 @@ const RecordingOverlay: React.FC = () => {
         setStreamText(event.payload);
       });
 
+      const unlistenTranslation = await events.streamTranslationEvent.listen(
+        (event) => {
+          if (!event.payload.committed && !event.payload.tentative) return;
+          setStreamTranslation(event.payload);
+        },
+      );
+
       const unlistenPhase = await events.streamPhaseEvent.listen((event) => {
         const payload: StreamPhaseEvent = event.payload;
         setPhase(payload.phase);
@@ -127,6 +138,7 @@ const RecordingOverlay: React.FC = () => {
         unlistenReady();
         unlistenLevel();
         unlistenStream();
+        unlistenTranslation();
         unlistenPhase();
       };
     };
@@ -263,6 +275,19 @@ const RecordingOverlay: React.FC = () => {
                       capturing, and a static spinner conveys the work. */}
                   {!working && <span className="scaret" />}
                 </p>
+                {(streamTranslation.committed ||
+                  streamTranslation.tentative) && (
+                  <p className="stranslation">
+                    <span className="committed">
+                      {streamTranslation.committed
+                        ? streamTranslation.committed + " "
+                        : ""}
+                    </span>
+                    <span className="tentative">
+                      {streamTranslation.tentative}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
           </div>

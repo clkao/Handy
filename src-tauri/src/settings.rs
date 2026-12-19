@@ -395,6 +395,20 @@ pub struct AppSettings {
     pub debug_mode: bool,
     #[serde(default = "default_log_level")]
     pub log_level: LogLevel,
+    /// Live caption translation: translate the streaming transcript with a
+    /// local Hy-MT3 server (`lunatic-local serve`) and show it in the overlay.
+    #[serde(default)]
+    pub caption_translate: bool,
+    /// Target language for caption translation, as written in the instruction.
+    #[serde(default = "default_caption_translate_lang")]
+    pub caption_translate_lang: String,
+    /// Optional glossary for caption translation (`src = target; ...`); kept
+    /// identical across requests so the server's prompt cache hits.
+    #[serde(default)]
+    pub caption_translate_glossary: String,
+    /// Base URL of the OpenAI-compatible translation server.
+    #[serde(default = "default_caption_translate_url")]
+    pub caption_translate_url: String,
     #[serde(default)]
     pub custom_words: Vec<String>,
     #[serde(default)]
@@ -558,6 +572,14 @@ fn default_debug_mode() -> bool {
 
 fn default_log_level() -> LogLevel {
     LogLevel::Debug
+}
+
+fn default_caption_translate_lang() -> String {
+    "English".to_string()
+}
+
+fn default_caption_translate_url() -> String {
+    "http://127.0.0.1:18090".to_string()
 }
 
 fn default_word_correction_threshold() -> f64 {
@@ -898,6 +920,10 @@ pub fn get_default_settings() -> AppSettings {
         overlay_position: default_overlay_position(),
         debug_mode: false,
         log_level: default_log_level(),
+        caption_translate: false,
+        caption_translate_lang: default_caption_translate_lang(),
+        caption_translate_glossary: String::new(),
+        caption_translate_url: default_caption_translate_url(),
         custom_words: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),

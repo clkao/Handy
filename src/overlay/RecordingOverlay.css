@@ -266,6 +266,13 @@
 .stext-cap .tentative {
   color: inherit;
 }
+/* Caption translation line (Hy-MT3): upright and heavier than the source. */
+.stext-cap p.stranslation {
+  margin: 6px 0 0;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--color-text);
+}
 .scaret {
   display: inline-block;
   width: 2px;

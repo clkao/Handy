@@ -66,6 +66,17 @@ pub struct StreamTextEvent {
     pub tentative: String,
 }
 
+/// Live caption translation emitted alongside [`StreamTextEvent`] when caption
+/// translation is enabled. `committed` is the translation of the
+/// sentence-committed source; `tentative` is the in-flight translation of the
+/// current sentence (empty for the sentence-boundary implementation, which
+/// only emits a sentence once it is fully translated).
+#[derive(Clone, Debug, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct StreamTranslationEvent {
+    pub committed: String,
+    pub tentative: String,
+}
+
 /// Phase of the streaming overlay card, emitted to drive its UI state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
@@ -279,6 +290,9 @@ pub struct TranscriptionManager {
     /// `is_model_loaded()` consults this so the model still reports "loaded"
     /// while the worker holds it.
     active_engine_lease: Arc<AtomicU64>,
+    /// Background caption-translation thread (Hy-MT3 via lunatic-local serve),
+    /// active only while a stream runs and caption translation is enabled.
+    caption_translator: Arc<Mutex<Option<crate::translate::CaptionTranslator>>>,
 }
 
 impl TranscriptionManager {
@@ -299,6 +313,7 @@ impl TranscriptionManager {
             next_stream_worker_id: Arc::new(AtomicU64::new(1)),
             active_stream_worker: Arc::new(AtomicU64::new(0)),
             active_engine_lease: Arc::new(AtomicU64::new(0)),
+            caption_translator: Arc::new(Mutex::new(None)),
         };
 
         // Start the idle watcher
@@ -849,6 +864,31 @@ impl TranscriptionManager {
         let rx = self.router.open();
         self.stream_active.store(false, Ordering::Release);
 
+        // Caption translation: a CLI override (--caption-translate) wins over
+        // the persisted settings; the thread emits its own events.
+        let translate_cfg = crate::translate::cli_override().or_else(|| {
+            let settings = get_settings(&self.app_handle);
+            settings.caption_translate.then(|| crate::translate::TranslateConfig {
+                base_url: settings.caption_translate_url.clone(),
+                target_lang: settings.caption_translate_lang.clone(),
+                glossary: settings.caption_translate_glossary.clone(),
+            })
+        });
+        if let Some(previous) = self.caption_translator.lock().unwrap().take() {
+            previous.cancel();
+        }
+        if let Some(cfg) = translate_cfg {
+            info!(
+                "Caption translation enabled (target '{}', server {})",
+                cfg.target_lang, cfg.base_url
+            );
+            *self.caption_translator.lock().unwrap() =
+                Some(crate::translate::CaptionTranslator::start(
+                    self.app_handle.clone(),
+                    cfg,
+                ));
+        }
+
         let manager = self.clone();
         thread::spawn(move || manager.run_stream_worker(rx, worker_id));
     }
@@ -1239,6 +1279,7 @@ impl TranscriptionManager {
         let settings = get_settings(&self.app_handle);
         // Streaming models do not receive a decode prompt, so custom words
         // always go through the shared fuzzy post-correction path.
+        let raw_text = finalized.text.clone();
         let filtered = post_process_transcription_text(
             finalized.text,
             &settings,
@@ -1246,6 +1287,19 @@ impl TranscriptionManager {
             &finalized.output_language,
             &finalized.supported_languages,
         );
+
+        // Flush the caption translator with the final streamed text (the stream
+        // worker does not emit a last StreamTextEvent on finalize, so the tail
+        // after the last committed snapshot arrives here), then take its final
+        // translation.
+        if let Some(translator) = self.caption_translator.lock().unwrap().take() {
+            translator.update(&raw_text);
+            let translated = translator.finalize();
+            info!(
+                "Caption translation finalized: {} chars",
+                translated.chars().count()
+            );
+        }
 
         self.maybe_unload_immediately("streaming transcription");
         Ok(Some(filtered))
@@ -1255,6 +1309,9 @@ impl TranscriptionManager {
     pub fn cancel_stream(&self) {
         if let Some(tx) = self.router.take() {
             let _ = tx.send(StreamCmd::Cancel);
+        }
+        if let Some(translator) = self.caption_translator.lock().unwrap().take() {
+            translator.cancel();
         }
         self.stream_active.store(false, Ordering::Release);
     }
@@ -1274,6 +1331,11 @@ impl TranscriptionManager {
             tentative: tentative.to_string(),
         }
         .emit(&self.app_handle);
+        // Feed the caption translator with the committed snapshot (it splits
+        // complete sentences and translates them off the ASR thread).
+        if let Some(translator) = self.caption_translator.lock().unwrap().as_ref() {
+            translator.update(committed);
+        }
     }
 
     pub fn transcribe(&self, audio: Vec<f32>) -> Result<String> {

@@ -21,6 +21,7 @@ mod settings;
 mod shortcut;
 mod signal_handle;
 mod transcription_coordinator;
+mod translate;
 mod tray;
 mod tray_i18n;
 mod utils;
@@ -659,6 +660,26 @@ fn run_headless_stream(app: &AppHandle, args: &CliArgs, wav: &std::path::Path) -
         }
     });
 
+    // Caption translation events (only emitted when --caption-translate or the
+    // persisted caption_translate setting is on).
+    let started_tl = started;
+    let translation_listener = app.listen("stream-translation-event", move |event| {
+        if let Ok(payload) =
+            serde_json::from_str::<crate::managers::transcription::StreamTranslationEvent>(
+                event.payload(),
+            )
+        {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "t_ms": started_tl.elapsed().as_millis() as u64,
+                    "translation": payload.committed,
+                    "translation_tentative": payload.tentative,
+                })
+            );
+        }
+    });
+
     let router = tm.stream_router();
     tm.start_stream();
     for chunk in samples.chunks(8_000) {
@@ -670,6 +691,7 @@ fn run_headless_stream(app: &AppHandle, args: &CliArgs, wav: &std::path::Path) -
     let result = tm.finalize_stream();
     let finalize_ms = finalize_start.elapsed().as_millis() as u64;
     app.unlisten(listener);
+    app.unlisten(translation_listener);
 
     match result {
         Ok(Some(text)) => {
@@ -850,6 +872,7 @@ pub fn run(cli_args: CliArgs) {
         .events(collect_events![
             managers::history::HistoryUpdatePayload,
             managers::transcription::StreamTextEvent,
+            managers::transcription::StreamTranslationEvent,
             managers::transcription::StreamPhaseEvent,
         ]);
 
@@ -964,6 +987,29 @@ pub fn run(cli_args: CliArgs) {
         .setup(move |app| {
             specta_builder.mount_events(app);
 
+            // CLI --caption-translate enables caption translation for this run
+            // (runtime-only, same as --debug). It overrides the persisted
+            // caption_translate* settings when present. Applies to the headless
+            // and GUI paths alike, so it is set before the headless early return.
+            if cli_args.caption_translate {
+                let settings = get_settings(app.handle());
+                translate::set_cli_override(translate::TranslateConfig {
+                    base_url: cli_args
+                        .caption_translate_url
+                        .clone()
+                        .unwrap_or(settings.caption_translate_url.clone()),
+                    target_lang: cli_args
+                        .caption_translate_lang
+                        .clone()
+                        .unwrap_or(settings.caption_translate_lang.clone()),
+                    glossary: cli_args
+                        .caption_translate_glossary
+                        .clone()
+                        .unwrap_or(settings.caption_translate_glossary.clone()),
+                });
+            }
+
+
             // Headless one-shot path (`--transcribe-file` / `--list-devices` /
             // `--list-models`): initialize only what transcription needs — the
             // store/paths plugins, the model + transcription managers, and the
@@ -1037,6 +1083,7 @@ pub fn run(cli_args: CliArgs) {
                 settings.debug_mode = true;
                 settings.log_level = settings::LogLevel::Trace;
             }
+
 
             let tauri_log_level: tauri_plugin_log::LogLevel = settings.log_level.into();
             let file_log_level: log::Level = tauri_log_level.into();

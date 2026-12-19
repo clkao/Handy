@@ -66,4 +66,23 @@ pub struct CliArgs {
     /// Emit --transcribe-file results as JSON.
     #[arg(long)]
     pub json: bool,
+
+    /// Enable live caption translation for this run: translate the streaming
+    /// transcript with the local Hy-MT3 server (`lunatic-local serve`) and
+    /// emit `stream-translation-event`s. Runtime-only (not persisted).
+    #[arg(long)]
+    pub caption_translate: bool,
+
+    /// Target language for --caption-translate (default: English).
+    #[arg(long, value_name = "LANG")]
+    pub caption_translate_lang: Option<String>,
+
+    /// Glossary for --caption-translate, e.g. "台積電 = TSMC; 半導體 = semiconductor".
+    #[arg(long, value_name = "TEXT")]
+    pub caption_translate_glossary: Option<String>,
+
+    /// Base URL of the OpenAI-compatible translation server
+    /// (default: http://127.0.0.1:18090).
+    #[arg(long, value_name = "URL")]
+    pub caption_translate_url: Option<String>,
 }
