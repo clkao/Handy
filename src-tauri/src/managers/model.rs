@@ -36,6 +36,10 @@ pub enum EngineType {
     GigaAM,
     Canary,
     Cohere,
+    /// lunatic-asr (lunaroute/lunatic-local): Metal engines for Cohere Transcribe
+    /// 2.0, Nemotron 3.5 ASR and Whisper v3, loaded from a HuggingFace
+    /// checkpoint directory (config.json + safetensors), not from GGUF.
+    Lunatic,
 }
 
 /// Where a model comes from and how Handy obtains it — the routing discriminant
@@ -1101,6 +1105,41 @@ impl ModelManager {
                 supports_language_selection: true,
                 is_custom: false,
                 supports_streaming: false,
+                supports_language_detection: true,
+            },
+        );
+
+        // lunatic-asr models are HuggingFace checkpoint directories (config.json
+        // + safetensors), not GGUF: put one at models/lunatic-cohere-nano (a
+        // symlink to an HF snapshot works). No download source — Local.
+        available_models.insert(
+            "lunatic-cohere-nano".to_string(),
+            ModelInfo {
+                id: "lunatic-cohere-nano".to_string(),
+                name: "Cohere Transcribe 2.0 Nano (lunatic)".to_string(),
+                description: "Cohere Transcribe 2.0 Nano through lunatic-asr (Metal). Needs its HuggingFace checkpoint directory at models/lunatic-cohere-nano.".to_string(),
+                filename: "lunatic-cohere-nano".to_string(),
+                source: ModelSource::Local,
+                size_mb: 900,
+                is_downloaded: false,
+                is_downloading: false,
+                partial_size: 0,
+                is_directory: true,
+                engine_type: EngineType::Lunatic,
+                accuracy_score: 0.90,
+                speed_score: 0.85,
+                supports_translation: false,
+                is_recommended: false,
+                supported_languages: [
+                    "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko",
+                    "vi", "ar",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+                supports_language_selection: true,
+                is_custom: false,
+                supports_streaming: true,
                 supports_language_detection: true,
             },
         );

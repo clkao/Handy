@@ -188,6 +188,8 @@ enum LoadedEngine {
     GigaAM(GigaAMModel),
     Canary(CanaryModel),
     Cohere(CohereModel),
+    /// lunatic-asr (Metal): Cohere / Nemotron / Whisper v3 from a HF checkpoint dir.
+    Lunatic(lunatic_asr::AsrEngine),
 }
 
 /// RAII guard that clears the `is_loading` flag and notifies waiters on drop.
@@ -695,6 +697,35 @@ impl TranscriptionManager {
                 })?;
                 LoadedEngine::Cohere(engine)
             }
+            EngineType::Lunatic => {
+                let engine = lunatic_asr::AsrEngine::load(&model_path, None, None).map_err(|e| {
+                    let error_msg =
+                        format!("Failed to load lunatic-asr model {}: {}", model_id, e);
+                    emit_loading_failed(&error_msg);
+                    anyhow::anyhow!(error_msg)
+                })?;
+                let name = engine.info().name.clone();
+                let supports_streaming = engine.info().supports_streaming;
+                let supports_translate = engine.info().supports_translate;
+                let languages: Vec<String> = engine
+                    .info()
+                    .languages
+                    .iter()
+                    .map(|l| l.to_string())
+                    .collect();
+                self.model_manager.set_runtime_capabilities(
+                    model_id,
+                    supports_streaming,
+                    supports_translate,
+                    true,
+                    languages,
+                );
+                info!(
+                    "Loaded lunatic-asr model '{}' (name={}, streaming={}, translate={})",
+                    model_id, name, supports_streaming, supports_translate
+                );
+                LoadedEngine::Lunatic(engine)
+            }
         };
 
         // Update the current engine and model ID
@@ -898,6 +929,14 @@ impl TranscriptionManager {
                     caps.languages,
                 )
             }
+            LoadedEngine::Lunatic(asr) => {
+                let info = asr.info();
+                (
+                    info.supports_streaming,
+                    info.supports_translate,
+                    info.languages.iter().map(|l| l.to_string()).collect(),
+                )
+            }
             _ => {
                 info!(
                     "Live preview: model '{}' is not a transcribe-cpp model; \
@@ -946,6 +985,80 @@ impl TranscriptionManager {
         let mut finalize_reply: Option<mpsc::Sender<Option<FinalizedStreamText>>> = None;
         let mut finalize_result: Option<Option<FinalizedStreamText>> = None;
         let stream_started = 'stream: {
+            if let LoadedEngine::Lunatic(asr) = &mut engine {
+                let opts = lunatic_asr::TranscribeOptions {
+                    language: run_options.language.clone(),
+                    ..Default::default()
+                };
+                let mut stream = asr.stream(lunatic_asr::StreamConfig {
+                    transcribe: opts,
+                    ..Default::default()
+                });
+                self.stream_active.store(true, Ordering::Release);
+                self.touch_activity();
+                info!(
+                    "Live streaming transcription started (model '{}', backend 'lunatic-asr')",
+                    model_id
+                );
+                let mut perf = StreamPerf::new();
+                let mut last_committed = String::new();
+                let mut last_partial = String::new();
+                loop {
+                    match rx.recv() {
+                        Ok(StreamCmd::Feed(pcm)) => {
+                            self.touch_activity();
+                            perf.record_feed(pcm.len());
+                            let feed_start = Instant::now();
+                            match stream.push_pcm(&pcm) {
+                                Ok(update) => {
+                                    perf.record_compute(feed_start.elapsed());
+                                    if update.committed != last_committed
+                                        || update.partial != last_partial
+                                    {
+                                        last_committed = update.committed.clone();
+                                        last_partial = update.partial.clone();
+                                        perf.record_emit();
+                                        self.emit_stream_text(&last_committed, &last_partial);
+                                    }
+                                    perf.maybe_log();
+                                }
+                                Err(e) => {
+                                    perf.record_compute(feed_start.elapsed());
+                                    warn!("lunatic-asr stream feed failed: {}", e);
+                                }
+                            }
+                        }
+                        Ok(StreamCmd::Finalize(reply)) => {
+                            let finalize_start = Instant::now();
+                            let result = match stream.finalize() {
+                                Ok(u) => {
+                                    perf.record_compute(finalize_start.elapsed());
+                                    Some(FinalizedStreamText {
+                                        text: u.committed.clone(),
+                                        output_language: output_language.clone(),
+                                        supported_languages: languages.clone(),
+                                    })
+                                }
+                                Err(e) => {
+                                    perf.record_compute(finalize_start.elapsed());
+                                    error!(
+                                        "lunatic-asr stream finalize failed: {}; falling back to batch transcription",
+                                        e
+                                    );
+                                    None
+                                }
+                            };
+                            perf.log_finalized(result.as_ref().map(|r| r.text.len()).unwrap_or(0));
+                            finalize_reply = Some(reply);
+                            finalize_result = Some(result);
+                            break;
+                        }
+                        Ok(StreamCmd::Cancel) => break,
+                        Err(_) => break,
+                    }
+                }
+                break 'stream true;
+            }
             let session = match &mut engine {
                 LoadedEngine::TranscribeCpp(s) => s,
                 _ => break 'stream false,
@@ -1402,6 +1515,21 @@ impl TranscriptionManager {
                             .transcribe(&audio, &options)
                             .map(|r| r.text)
                             .map_err(|e| anyhow::anyhow!("Canary transcription failed: {}", e))
+                    }
+                    LoadedEngine::Lunatic(asr) => {
+                        let lang = if validated_language == "auto" {
+                            None
+                        } else {
+                            Some(validated_language.clone())
+                        };
+                        applied_language_hint = lang.clone();
+                        let options = lunatic_asr::TranscribeOptions {
+                            language: lang,
+                            ..Default::default()
+                        };
+                        asr.transcribe(&audio, &options)
+                            .map(|(text, _timing)| text)
+                            .map_err(|e| anyhow::anyhow!("lunatic-asr transcription failed: {}", e))
                     }
                     LoadedEngine::Cohere(cohere_engine) => {
                         let lang = if validated_language == "auto" {
