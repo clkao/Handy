@@ -56,6 +56,9 @@ pub trait ShortcutAction: Send + Sync {
 // Transcribe Action
 struct TranscribeAction {
     post_process: bool,
+    /// Caption mode: the `caption` binding — continuous listening (toggle),
+    /// live caption card with translation, display-only (no paste).
+    caption: bool,
 }
 
 /// Field name for structured output JSON schema
@@ -513,6 +516,9 @@ impl ShortcutAction for TranscribeAction {
         } else {
             VadPolicy::Offline
         };
+        // Caption mode is a session-level flag read by start_stream (caption
+        // translation) and the stop path (display-only, held card).
+        crate::translate::set_session_caption(self.caption);
         if model_supports_streaming {
             tm.start_stream();
         }
@@ -520,12 +526,19 @@ impl ShortcutAction for TranscribeAction {
 
         // Sizing the overlay follows the same advertised capability. A model that
         // doesn't stream (or whose capability is not known yet) gets the compact
-        // pill instead of an oversized transparent live window.
+        // pill instead of an oversized transparent live window. Caption mode
+        // always uses the live card when the model streams.
         let overlay_started = Instant::now();
-        match settings.overlay_style {
-            OverlayStyle::Live if model_supports_streaming => utils::show_streaming_overlay(app),
-            OverlayStyle::Live | OverlayStyle::Minimal => show_recording_overlay(app),
-            OverlayStyle::None => {} // show_overlay_state no-ops on None anyway
+        if self.caption && model_supports_streaming {
+            utils::show_streaming_overlay(app);
+        } else {
+            match settings.overlay_style {
+                OverlayStyle::Live if model_supports_streaming => {
+                    utils::show_streaming_overlay(app)
+                }
+                OverlayStyle::Live | OverlayStyle::Minimal => show_recording_overlay(app),
+                OverlayStyle::None => {} // show_overlay_state no-ops on None anyway
+            }
         }
         // Everything above runs before capture can begin, so each span here is
         // added keypress->capture latency.
@@ -669,6 +682,7 @@ impl ShortcutAction for TranscribeAction {
 
         let binding_id = binding_id.to_string(); // Clone binding_id for the async task
         let post_process = self.post_process;
+        let caption_session = self.caption;
         let cancel_generation = rm.cancel_generation();
 
         tauri::async_runtime::spawn(async move {
@@ -793,6 +807,28 @@ impl ShortcutAction for TranscribeAction {
                                 return;
                             }
 
+                            // Caption mode is display-only: the card holds the
+                            // final caption for reading, then hides. No paste,
+                            // no history entry.
+                            if caption_session {
+                                if use_streaming_overlay {
+                                    tm.emit_stream_done();
+                                }
+                                let hold_ms = get_settings(&ah).caption_hold_ms;
+                                change_tray_icon(&ah, TrayIconState::Idle);
+                                let ah_hold = ah.clone();
+                                let rm_hold = Arc::clone(&rm);
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_millis(hold_ms));
+                                    // A new recording started during the hold:
+                                    // don't hide the new card.
+                                    if !rm_hold.is_recording() {
+                                        utils::hide_recording_overlay(&ah_hold);
+                                    }
+                                });
+                                return;
+                            }
+
                             // Save to history if WAV was saved
                             if wav_saved {
                                 if let Err(err) = hm.save_entry(
@@ -805,24 +841,6 @@ impl ShortcutAction for TranscribeAction {
                                     error!("Failed to save history entry: {}", err);
                                 }
                             }
-
-                            if use_streaming_overlay {
-                                tm.emit_stream_done();
-                            }
-
-                            // Caption translation: hold the card after the
-                            // result so the final translation can be read.
-                            let hold_ms = {
-                                let settings = get_settings(&ah);
-                                let caption_on = crate::translate::cli_override().is_some()
-                                    || settings.caption_translate
-                                    || settings.caption_mode;
-                                if caption_on && use_streaming_overlay {
-                                    settings.caption_hold_ms
-                                } else {
-                                    0
-                                }
-                            };
 
                             if processed.final_text.is_empty() {
                                 utils::hide_recording_overlay(&ah);
@@ -850,21 +868,8 @@ impl ShortcutAction for TranscribeAction {
                                             let _ = ah_clone.emit("paste-error", ());
                                         }
                                     }
+                                    utils::hide_recording_overlay(&ah_clone);
                                     change_tray_icon(&ah_clone, TrayIconState::Idle);
-                                    if hold_ms > 0 {
-                                        let ah_hold = ah_clone.clone();
-                                        let rm_hold = Arc::clone(&rm_for_paste);
-                                        std::thread::spawn(move || {
-                                            std::thread::sleep(Duration::from_millis(hold_ms));
-                                            // A new recording started during the hold:
-                                            // don't hide the new card.
-                                            if !rm_hold.is_recording() {
-                                                utils::hide_recording_overlay(&ah_hold);
-                                            }
-                                        });
-                                    } else {
-                                        utils::hide_recording_overlay(&ah_clone);
-                                    }
                                 })
                                 .unwrap_or_else(|e| {
                                     error!("Failed to run paste on main thread: {:?}", e);
@@ -963,11 +968,22 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
         "transcribe".to_string(),
         Arc::new(TranscribeAction {
             post_process: false,
+            caption: false,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "transcribe_with_post_process".to_string(),
-        Arc::new(TranscribeAction { post_process: true }) as Arc<dyn ShortcutAction>,
+        Arc::new(TranscribeAction {
+            post_process: true,
+            caption: false,
+        }) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "caption".to_string(),
+        Arc::new(TranscribeAction {
+            post_process: false,
+            caption: true,
+        }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "cancel".to_string(),

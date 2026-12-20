@@ -963,6 +963,8 @@ pub fn run(cli_args: CliArgs) {
                 signal_handle::send_transcription_input(app, "transcribe", "CLI");
             } else if args.iter().any(|a| a == "--toggle-post-process") {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
+            } else if args.iter().any(|a| a == "--toggle-caption") {
+                signal_handle::send_transcription_input(app, "caption", "CLI");
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
             } else {
@@ -993,10 +995,7 @@ pub fn run(cli_args: CliArgs) {
             // (runtime-only, same as --debug). It overrides the persisted
             // caption_translate* settings when present. Applies to the headless
             // and GUI paths alike, so it is set before the headless early return.
-            if cli_args.caption_mode {
-                translate::set_cli_caption_mode(true);
-            }
-            if cli_args.caption_translate || cli_args.caption_mode {
+            if cli_args.caption_translate {
                 let settings = get_settings(app.handle());
                 translate::set_cli_override(translate::TranslateConfig {
                     base_url: cli_args

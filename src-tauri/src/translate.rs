@@ -58,9 +58,10 @@ const EWMA_ALPHA: f64 = 0.3;
 /// runtime-only semantics as `--debug`: not persisted to settings).
 static CLI_OVERRIDE: Mutex<Option<TranslateConfig>> = Mutex::new(None);
 
-/// Runtime-only `--caption-mode` flag: continuous captioning (the transcribe
-/// shortcut toggles the session instead of push-to-talk).
-static CLI_CAPTION_MODE: AtomicBool = AtomicBool::new(false);
+/// Whether the current session was started as a caption session (the
+/// `caption` shortcut binding): continuous listening, caption card,
+/// translation on, no paste.
+static SESSION_CAPTION: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 pub struct TranslateConfig {
@@ -103,12 +104,12 @@ pub fn cli_override() -> Option<TranslateConfig> {
     CLI_OVERRIDE.lock().unwrap().clone()
 }
 
-pub fn set_cli_caption_mode(on: bool) {
-    CLI_CAPTION_MODE.store(on, Ordering::Relaxed);
+pub fn set_session_caption(on: bool) {
+    SESSION_CAPTION.store(on, Ordering::Relaxed);
 }
 
-pub fn cli_caption_mode() -> bool {
-    CLI_CAPTION_MODE.load(Ordering::Relaxed)
+pub fn session_caption() -> bool {
+    SESSION_CAPTION.load(Ordering::Relaxed)
 }
 
 #[derive(Deserialize)]

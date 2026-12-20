@@ -37,10 +37,9 @@ pub fn handle_shortcut_event(
     // Transcribe bindings are handled by the coordinator.
     if is_transcribe_binding(binding_id) {
         if let Some(coordinator) = app.try_state::<TranscriptionCoordinator>() {
-            // Caption mode is continuous listening: the transcribe shortcut
-            // toggles the session instead of push-to-talk stopping on release.
-            let push_to_talk = settings.push_to_talk
-                && !(settings.caption_mode || crate::translate::cli_caption_mode());
+            // Caption mode is its own binding and always a toggle (continuous
+            // listening); the normal transcribe bindings keep push-to-talk.
+            let push_to_talk = settings.push_to_talk && binding_id != "caption";
             coordinator.send_input(binding_id, hotkey_string, is_pressed, push_to_talk);
         } else {
             warn!("TranscriptionCoordinator is not initialized");

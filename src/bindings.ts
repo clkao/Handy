@@ -962,12 +962,6 @@ selected_channel?: number | null; clamshell_microphone?: string | null; selected
  */
 caption_translate?: boolean; 
 /**
- * Caption mode: continuous listening. The transcribe shortcut toggles a
- * session (no push-to-talk release stopping it) and the live overlay
- * shows the caption card (rolling lines, provisional draft, latencies).
- */
-caption_mode?: boolean; 
-/**
  * Target language for caption translation, as written in the instruction.
  */
 caption_translate_lang?: string; 

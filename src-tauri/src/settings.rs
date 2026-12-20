@@ -399,11 +399,6 @@ pub struct AppSettings {
     /// local Hy-MT3 server (`lunatic-local serve`) and show it in the overlay.
     #[serde(default)]
     pub caption_translate: bool,
-    /// Caption mode: continuous listening. The transcribe shortcut toggles a
-    /// session (no push-to-talk release stopping it) and the live overlay
-    /// shows the caption card (rolling lines, provisional draft, latencies).
-    #[serde(default)]
-    pub caption_mode: bool,
     /// Target language for caption translation, as written in the instruction.
     #[serde(default = "default_caption_translate_lang")]
     pub caption_translate_lang: String,
@@ -898,6 +893,26 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: default_post_process_shortcut.to_string(),
         },
     );
+    #[cfg(target_os = "windows")]
+    let default_caption_shortcut = "ctrl+shift+c";
+    #[cfg(target_os = "macos")]
+    let default_caption_shortcut = "option+shift+c";
+    #[cfg(target_os = "linux")]
+    let default_caption_shortcut = "ctrl+shift+c";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let default_caption_shortcut = "alt+shift+c";
+
+    bindings.insert(
+        "caption".to_string(),
+        ShortcutBinding {
+            id: "caption".to_string(),
+            name: "Caption".to_string(),
+            description: "Live translated captions in the overlay (toggle; no paste)."
+                .to_string(),
+            default_binding: default_caption_shortcut.to_string(),
+            current_binding: default_caption_shortcut.to_string(),
+        },
+    );
     bindings.insert(
         "cancel".to_string(),
         ShortcutBinding {
@@ -934,7 +949,6 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         caption_translate: false,
-        caption_mode: false,
         caption_translate_lang: default_caption_translate_lang(),
         caption_translate_glossary: String::new(),
         caption_translate_url: default_caption_translate_url(),

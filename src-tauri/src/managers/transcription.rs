@@ -881,14 +881,17 @@ impl TranscriptionManager {
 
         // Caption translation: a CLI override (--caption-translate) wins over
         // the persisted settings; the thread emits its own events.
+        // Caption translation belongs to the caption mode (the `caption`
+        // shortcut session) — a normal dictation session is untouched.
         let translate_cfg = crate::translate::cli_override().or_else(|| {
+            if !crate::translate::session_caption() {
+                return None;
+            }
             let settings = get_settings(&self.app_handle);
-            (settings.caption_translate || settings.caption_mode).then(|| {
-                crate::translate::TranslateConfig {
-                    base_url: settings.caption_translate_url.clone(),
-                    target_lang: settings.caption_translate_lang.clone(),
-                    glossary: settings.caption_translate_glossary.clone(),
-                }
+            Some(crate::translate::TranslateConfig {
+                base_url: settings.caption_translate_url.clone(),
+                target_lang: settings.caption_translate_lang.clone(),
+                glossary: settings.caption_translate_glossary.clone(),
             })
         });
         if let Some(previous) = self.caption_translator.lock().unwrap().take() {
