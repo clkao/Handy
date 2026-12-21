@@ -12,8 +12,19 @@ import type {
 } from "@/bindings";
 import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { getLanguageDirection } from "@/lib/utils/rtl";
+import {
+  CaptionDisplay,
+  PROVISIONAL,
+  splitSentences,
+  type DisplayState,
+} from "./captionDisplay";
 
-type OverlayState = "recording" | "streaming" | "transcribing" | "processing";
+type OverlayState =
+  | "recording"
+  | "streaming"
+  | "transcribing"
+  | "processing"
+  | "caption";
 
 // Number of reactive bars in the waveform (the simple, smoothed style shared by
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
@@ -64,6 +75,16 @@ const RecordingOverlay: React.FC = () => {
   // while overflowing, so the resting first line stays crisp flush under the pill.
   const [overflowing, setOverflowing] = useState(false);
 
+  // Caption mode: the WLK caption display model (per-sentence hold-drain) is
+  // the single source for the two target lines; the overlay only renders it.
+  const [captionView, setCaptionView] = useState<DisplayState>({
+    current: [],
+    prev: [],
+    partial: "",
+  });
+  const displayRef = useRef<CaptionDisplay | null>(null);
+  const lastTransRef = useRef({ committed: "", tentative: "" });
+
   const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
   // Live-text scroll-back: the text region "sticks" to the newest line while the
   // user is at the bottom; if they scroll up to read history, auto-follow pauses
@@ -83,6 +104,18 @@ const RecordingOverlay: React.FC = () => {
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
+          setStreamText({ committed: "", tentative: "" });
+          setStreamTranslation({ committed: "", tentative: "", latency: null });
+          displayRef.current = null;
+        }
+        if (overlayState === "caption") {
+          // Fresh per-sentence caption display for this caption session.
+          displayRef.current = new CaptionDisplay(
+            3.5,
+            () => performance.now() / 1000,
+          );
+          lastTransRef.current = { committed: "", tentative: "" };
+          setCaptionView({ current: [], prev: [], partial: "" });
           setStreamText({ committed: "", tentative: "" });
           setStreamTranslation({ committed: "", tentative: "", latency: null });
         }
@@ -113,6 +146,7 @@ const RecordingOverlay: React.FC = () => {
       const unlistenHide = await listen("hide-overlay", () => {
         setIsVisible(false);
         setCaptureReady(false);
+        displayRef.current = null;
       });
 
       const unlistenReady = await listen("recording-ready", () => {
@@ -138,8 +172,41 @@ const RecordingOverlay: React.FC = () => {
 
       const unlistenTranslation = await events.streamTranslationEvent.listen(
         (event) => {
-          if (!event.payload.committed && !event.payload.tentative) return;
-          setStreamTranslation(event.payload);
+          const payload = event.payload;
+          // Feed the caption display model: each newly committed sentence is a
+          // final translation (`translation`), the draft of the in-progress
+          // sentence is a provisional (`preview`).
+          const display = displayRef.current;
+          if (display) {
+            const prev = lastTransRef.current;
+            if (payload.committed !== prev.committed) {
+              if (payload.committed.startsWith(prev.committed)) {
+                const delta = payload.committed
+                  .slice(prev.committed.length)
+                  .trim();
+                if (delta) {
+                  const [sents] = splitSentences(delta);
+                  if (sents.length) {
+                    for (const s of sents) display.translation(s);
+                  } else {
+                    display.translation(delta);
+                  }
+                }
+              }
+            }
+            if (
+              payload.tentative.trim() &&
+              payload.tentative !== prev.tentative
+            ) {
+              display.preview(payload.tentative);
+            }
+            lastTransRef.current = {
+              committed: payload.committed,
+              tentative: payload.tentative,
+            };
+          }
+          if (!payload.committed && !payload.tentative) return;
+          setStreamTranslation(payload);
         },
       );
 
@@ -161,6 +228,18 @@ const RecordingOverlay: React.FC = () => {
     };
 
     setupEventListeners();
+  }, []);
+
+  // Caption display frame clock: advance the hold-drain every 100 ms (the WLK
+  // view's FRAME_SEC).
+  useEffect(() => {
+    const id = setInterval(() => {
+      const d = displayRef.current;
+      if (!d) return;
+      const st = d.tick();
+      if (st) setCaptionView(st);
+    }, 100);
+    return () => clearInterval(id);
   }, []);
 
   // Elapsed capture timer starts only once microphone samples are flowing.
@@ -255,6 +334,31 @@ const RecordingOverlay: React.FC = () => {
       <div className="sbase-r">{showCancel && cancelBtn}</div>
     </div>
   );
+
+  // ---- Caption overlay: the WLK caption bar (target rows only) ----
+  // Full-width bottom bar, black 0.85; prev line 28pt bold at half white above
+  // the 42pt bold white active line; drafts dim (opacity .55), committed bright.
+  if (state === "caption") {
+    const renderSpans = (spans: DisplayState["current"]) =>
+      spans.map((sp, i) => (
+        <span
+          key={i}
+          className={sp.style === PROVISIONAL ? "cap-draft" : "cap-final"}
+        >
+          {sp.text}
+        </span>
+      ));
+    return (
+      <div className="caption-bar">
+        <div className="caption-row caption-prev">
+          {renderSpans(captionView.prev)}
+        </div>
+        <div className="caption-row caption-cur">
+          {renderSpans(captionView.current)}
+        </div>
+      </div>
+    );
+  }
 
   // ---- Live overlay: a pill that sculpts open into a panel ----
   if (state === "streaming") {

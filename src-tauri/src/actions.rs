@@ -530,7 +530,7 @@ impl ShortcutAction for TranscribeAction {
         // always uses the live card when the model streams.
         let overlay_started = Instant::now();
         if self.caption && model_supports_streaming {
-            utils::show_streaming_overlay(app);
+            utils::show_caption_overlay(app);
         } else {
             match settings.overlay_style {
                 OverlayStyle::Live if model_supports_streaming => {

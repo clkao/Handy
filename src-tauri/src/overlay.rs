@@ -50,6 +50,10 @@ const OVERLAY_HEIGHT: f64 = 46.0;
 const OVERLAY_STREAM_WIDTH: f64 = 400.0;
 const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
 
+// Caption mode: a full-width bottom bar, like the WLK caption overlay
+// (prev row 50 + active row 100).
+const OVERLAY_CAPTION_HEIGHT: f64 = 150.0;
+
 /// Overlay window size (logical) for a given UI state.
 fn overlay_dimensions(state: &str) -> (f64, f64) {
     if state == "streaming" {
@@ -57,6 +61,33 @@ fn overlay_dimensions(state: &str) -> (f64, f64) {
     } else {
         (OVERLAY_WIDTH, OVERLAY_HEIGHT)
     }
+}
+
+/// Caption mode geometry: full monitor width x the caption bar height.
+fn caption_overlay_dimensions(app_handle: &AppHandle) -> (f64, f64) {
+    let width = get_monitor_with_cursor(app_handle)
+        .map(|m| m.size().width as f64 / m.scale_factor())
+        .unwrap_or(OVERLAY_STREAM_WIDTH);
+    (width, OVERLAY_CAPTION_HEIGHT)
+}
+
+/// Caption bar position: edge to edge at the very bottom of the cursor's
+/// monitor (no bottom offset), like the WLK overlay's full-width bottom bar.
+fn caption_overlay_position(app_handle: &AppHandle, height: f64) -> Option<(f64, f64)> {
+    let monitor = get_monitor_with_cursor(app_handle)?;
+    let scale = monitor.scale_factor();
+    let monitor_x = monitor.position().x as f64 / scale;
+    #[cfg(target_os = "macos")]
+    let bottom = {
+        let wa = monitor.work_area();
+        (wa.position.y as f64 + wa.size.height as f64) / scale
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bottom = {
+        let monitor_y = monitor.position().y as f64 / scale;
+        monitor_y + monitor.size().height as f64 / scale
+    };
+    Some((monitor_x, bottom - height))
 }
 
 static LAST_MIC_LEVEL_EMIT: AtomicU64 = AtomicU64::new(0);
@@ -501,8 +532,13 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
 }
 
 fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
-    // Size the overlay for this state (compact vs. streaming), then position it.
-    let (width, height) = overlay_dimensions(state);
+    // Size the overlay for this state (compact vs. streaming vs. caption bar),
+    // then position it.
+    let (width, height) = if state == "caption" {
+        caption_overlay_dimensions(app_handle)
+    } else {
+        overlay_dimensions(state)
+    };
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
         #[cfg(target_os = "linux")]
         let shown_with_layer_shell = if LAYER_SHELL_ACTIVE.load(Ordering::SeqCst) {
@@ -532,8 +568,13 @@ fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
 
             let pos_started = std::time::Instant::now();
             #[cfg(not(target_os = "windows"))]
+            let positioned = if state == "caption" {
+                caption_overlay_position(app_handle, height)
+            } else {
+                calculate_overlay_position(app_handle, width, height)
+            };
             let set_pos_elapsed =
-                if let Some((x, y)) = calculate_overlay_position(app_handle, width, height) {
+                if let Some((x, y)) = positioned {
                     let set_pos_started = std::time::Instant::now();
                     let _ = overlay_window
                         .set_position(tauri::Position::Logical(tauri::LogicalPosition { x, y }));
@@ -607,6 +648,11 @@ pub fn show_recording_overlay(app_handle: &AppHandle) {
 /// Shows the larger streaming overlay that displays live transcription text
 pub fn show_streaming_overlay(app_handle: &AppHandle) {
     show_overlay_state(app_handle, "streaming");
+}
+
+/// Shows the caption-mode overlay: the full-width bottom caption bar.
+pub fn show_caption_overlay(app_handle: &AppHandle) {
+    show_overlay_state(app_handle, "caption");
 }
 
 /// Shows the transcribing overlay window

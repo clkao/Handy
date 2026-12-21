@@ -488,3 +488,56 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---- Caption mode: the WLK caption bar (full-width bottom bar) ----
+   Matches whisperlivekit/overlay.py's "target" overlay: black 0.85 bar,
+   prev line above (28pt bold, half-white) and the active line (42pt bold
+   white); provisional runs are dim (opacity .55), committed runs bright. */
+.caption-bar {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.85);
+  color: #fff;
+  padding: 4px 40px 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-family: var(--s-font);
+}
+.caption-row {
+  width: 100%;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: hidden;
+}
+.caption-prev {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  max-height: 52px;
+  color: rgba(255, 255, 255, 0.4);
+}
+.caption-prev .cap-final {
+  color: rgba(255, 255, 255, 0.4);
+}
+.caption-prev .cap-draft {
+  color: rgba(255, 255, 255, 0.25);
+}
+.caption-cur {
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 1.15;
+  max-height: 102px;
+  min-height: 1.15em;
+  color: #fff;
+}
+.caption-cur .cap-draft {
+  opacity: 0.55;
+}
+.caption-cur .cap-final {
+  opacity: 1;
+}
