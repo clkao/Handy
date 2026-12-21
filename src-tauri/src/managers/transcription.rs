@@ -1340,6 +1340,14 @@ impl TranscriptionManager {
     }
 
     /// Abandon any active stream without producing text (e.g. on cancel).
+    /// Update the dynamic (slide OCR) glossary fragment on the active caption
+    /// translator, if any. Used by the caption screen-OCR loop.
+    pub fn set_caption_slide_glossary(&self, glossary: String) {
+        if let Some(translator) = self.caption_translator.lock().unwrap().as_ref() {
+            translator.set_glossary(glossary);
+        }
+    }
+
     pub fn cancel_stream(&self) {
         if let Some(tx) = self.router.take() {
             let _ = tx.send(StreamCmd::Cancel);

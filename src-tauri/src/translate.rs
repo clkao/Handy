@@ -368,6 +368,8 @@ fn draft_source(pending: &str, tentative: &str) -> String {
 enum CaptionCmd {
     /// Append-only snapshot of the ASR committed text plus the tentative tail.
     Update { committed: String, tentative: String },
+    /// Dynamic glossary fragment (slide OCR text), appended to the static one.
+    SetGlossary(String),
     /// Flush the remaining source and reply with the final translation.
     Finalize(mpsc::Sender<String>),
     Cancel,
@@ -398,6 +400,11 @@ impl CaptionTranslator {
         });
     }
 
+    /// Replace the dynamic (slide OCR) glossary fragment. Empty clears it.
+    pub fn set_glossary(&self, glossary: String) {
+        let _ = self.tx.send(CaptionCmd::SetGlossary(glossary));
+    }
+
     /// Translate whatever is left and return the full translation.
     pub fn finalize(mut self) -> String {
         let (reply_tx, reply_rx) = mpsc::channel();
@@ -420,7 +427,7 @@ impl CaptionTranslator {
     }
 }
 
-fn translator_thread(app: AppHandle, cfg: TranslateConfig, rx: mpsc::Receiver<CaptionCmd>) {
+fn translator_thread(app: AppHandle, mut cfg: TranslateConfig, rx: mpsc::Receiver<CaptionCmd>) {
     let client = tauri::async_runtime::block_on(async {
         reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -434,6 +441,10 @@ fn translator_thread(app: AppHandle, cfg: TranslateConfig, rx: mpsc::Receiver<Ca
             return;
         }
     };
+
+    // The static glossary (custom words) and the dynamic one (slide OCR): the
+    // instruction prefix is their combination, rebuilt on each slide change.
+    let static_glossary = cfg.glossary.clone();
 
     // Source text already consumed (the append-only prefix of the snapshots).
     let mut consumed = String::new();
@@ -548,6 +559,9 @@ fn translator_thread(app: AppHandle, cfg: TranslateConfig, rx: mpsc::Receiver<Ca
             }) => {
                 handle_update!(committed, tail);
             }
+            Ok(CaptionCmd::SetGlossary(glossary)) => {
+                cfg.glossary = combine_glossary(&static_glossary, &glossary);
+            }
             Ok(CaptionCmd::Finalize(reply)) => {
                 let tail = draft_source(&pending, &tentative);
                 pending.clear();
@@ -583,6 +597,19 @@ fn translator_thread(app: AppHandle, cfg: TranslateConfig, rx: mpsc::Receiver<Ca
                 }
             }
         }
+    }
+}
+
+/// The full glossary: the static (custom words) part plus the dynamic (slide
+/// OCR) fragment, one per line.
+fn combine_glossary(static_part: &str, dynamic_part: &str) -> String {
+    let s = static_part.trim();
+    let d = dynamic_part.trim();
+    match (s.is_empty(), d.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => d.to_string(),
+        (false, true) => s.to_string(),
+        (false, false) => format!("{s}\n{d}"),
     }
 }
 

@@ -147,13 +147,23 @@ transcribe-cpp = { version = "0.2.0", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 transcribe-cpp = { version = "0.2.0", default-features = false, features = ["metal"] }
-lunatic-asr = { git = "https://github.com/lunaroute/lunatic-local", tag = "v0.5.9", default-features = false, features = ["metal"] }
+lunatic-asr = { git = "https://github.com/lunaroute/lunatic-local", tag = "v0.6.0", default-features = false, features = ["metal"] }
 # Used by the receipt-sequenced ("reliable") paste path for lazy NSPasteboard
 # promises. Versions track what Tauri already pulls in.
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 objc2-service-management = "0.3.2"
+# Caption-mode screen OCR: Vision text recognition on a screen capture.
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNObservation",
+    "VNRequestRevisionProviding",
+    "objc2-image-io",
+] }
+objc2-image-io = { version = "0.3", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk-layer-shell = { version = "0.8", features = ["v0_6"] }

@@ -15,8 +15,10 @@ import { getLanguageDirection } from "@/lib/utils/rtl";
 import {
   CaptionDisplay,
   PROVISIONAL,
+  revealSteps,
   splitSentences,
   type DisplayState,
+  type Span,
 } from "./captionDisplay";
 
 type OverlayState =
@@ -81,13 +83,17 @@ const RecordingOverlay: React.FC = () => {
     current: [],
     prev: [],
     partial: "",
+    source: "",
+    sourceHistory: [],
   });
   const displayRef = useRef<CaptionDisplay | null>(null);
   const lastTransRef = useRef({ committed: "", tentative: "" });
-  // Caption "both" mode source rows: the newest committed source line, and the
-  // live ASR tail (the model's `partial`).
-  const [captionSource, setCaptionSource] = useState("");
   const lastSourceRef = useRef({ committed: "", tentative: "" });
+  // The line actually on screen: the reveal pacing (WLK reveal_steps) types a
+  // grown line unit by unit; anything else appears at once.
+  const [shownCurrent, setShownCurrent] = useState<Span[]>([]);
+  const shownCurrentRef = useRef<Span[]>([]);
+  const revealTimerRef = useRef<number | null>(null);
 
   const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
   // Live-text scroll-back: the text region "sticks" to the newest line while the
@@ -120,8 +126,19 @@ const RecordingOverlay: React.FC = () => {
           );
           lastTransRef.current = { committed: "", tentative: "" };
           lastSourceRef.current = { committed: "", tentative: "" };
-          setCaptionSource("");
-          setCaptionView({ current: [], prev: [], partial: "" });
+          shownCurrentRef.current = [];
+          setShownCurrent([]);
+          if (revealTimerRef.current) {
+            clearTimeout(revealTimerRef.current);
+            revealTimerRef.current = null;
+          }
+          setCaptionView({
+            current: [],
+            prev: [],
+            partial: "",
+            source: "",
+            sourceHistory: [],
+          });
           setStreamText({ committed: "", tentative: "" });
           setStreamTranslation({ committed: "", tentative: "", latency: null });
         }
@@ -177,18 +194,22 @@ const RecordingOverlay: React.FC = () => {
         if (display) {
           const payload = event.payload;
           const prev = lastSourceRef.current;
+          // Newly committed source is a commit to the source row (assembled into
+          // sentences by the model); the ASR tail is the live hypothesis.
           if (
             payload.committed !== prev.committed &&
             payload.committed.startsWith(prev.committed)
           ) {
-            const delta = payload.committed.slice(prev.committed.length).trim();
-            if (delta) setCaptionSource(delta);
+            const delta = payload.committed.slice(prev.committed.length);
+            if (delta.trim()) display.finalSource(delta);
           }
           lastSourceRef.current = {
             committed: payload.committed,
             tentative: payload.tentative,
           };
-          display.setPartial(payload.tentative);
+          if (payload.tentative !== prev.tentative) {
+            display.setPartial(payload.tentative);
+          }
         }
         setStreamText(event.payload);
       });
@@ -254,13 +275,39 @@ const RecordingOverlay: React.FC = () => {
   }, []);
 
   // Caption display frame clock: advance the hold-drain every 100 ms (the WLK
-  // view's FRAME_SEC).
+  // view's FRAME_SEC) and reveal the current line with WLK's pacing: a line
+  // that only GREW types its delta on unit by unit; anything else appears at
+  // once.
   useEffect(() => {
     const id = setInterval(() => {
       const d = displayRef.current;
       if (!d) return;
       const st = d.tick();
-      if (st) setCaptionView(st);
+      if (!st) return;
+      setCaptionView(st);
+      const target = st.current;
+      if (revealTimerRef.current) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      const steps = revealSteps(shownCurrentRef.current, target);
+      if (steps.length <= 1) {
+        shownCurrentRef.current = target;
+        setShownCurrent(target);
+        return;
+      }
+      const stepMs = Math.min(0.08, 1.8 / steps.length) * 1000;
+      let i = 0;
+      const advance = () => {
+        if (i < steps.length) {
+          shownCurrentRef.current = steps[i];
+          setShownCurrent(steps[i]);
+          i += 1;
+          revealTimerRef.current =
+            i < steps.length ? window.setTimeout(advance, stepMs) : null;
+        }
+      };
+      advance();
     }, 100);
     return () => clearInterval(id);
   }, []);
@@ -372,15 +419,17 @@ const RecordingOverlay: React.FC = () => {
           {sp.text}
         </span>
       ));
+    const sourceLine = captionView.sourceHistory.length
+      ? captionView.sourceHistory[captionView.sourceHistory.length - 1]
+      : "";
     return (
       <div className="caption-bar">
-        <div className="caption-row caption-cur">
-          {renderSpans(captionView.current)}
+        <div className="caption-row caption-prev">
+          {renderSpans(captionView.prev)}
         </div>
-        <div className="caption-row caption-src">{captionSource}</div>
-        <div className="caption-row caption-partial">
-          {captionView.partial}
-        </div>
+        <div className="caption-row caption-cur">{renderSpans(shownCurrent)}</div>
+        <div className="caption-row caption-src">{sourceLine}</div>
+        <div className="caption-row caption-partial">{captionView.source}</div>
       </div>
     );
   }

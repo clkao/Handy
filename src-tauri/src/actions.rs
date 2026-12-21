@@ -531,6 +531,9 @@ impl ShortcutAction for TranscribeAction {
         let overlay_started = Instant::now();
         if self.caption && model_supports_streaming {
             utils::show_caption_overlay(app);
+            if settings.caption_ocr || crate::screen_ocr::cli_enabled() {
+                crate::screen_ocr::start(app.clone(), settings.caption_ocr_interval_ms);
+            }
         } else {
             match settings.overlay_style {
                 OverlayStyle::Live if model_supports_streaming => {
@@ -643,6 +646,8 @@ impl ShortcutAction for TranscribeAction {
     }
 
     fn stop(&self, app: &AppHandle, binding_id: &str, _shortcut_str: &str) {
+        // A caption session is ending: stop the slide screen-OCR loop.
+        crate::screen_ocr::stop();
         // Prevent a slow microphone from emitting a ready event or start chime
         // after the user has already requested stop.
         app.state::<Arc<AudioRecordingManager>>()
@@ -930,6 +935,7 @@ struct CancelAction;
 
 impl ShortcutAction for CancelAction {
     fn start(&self, app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
+        crate::screen_ocr::stop();
         utils::cancel_current_operation(app);
     }
 

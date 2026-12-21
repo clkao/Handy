@@ -18,6 +18,7 @@ mod paste_tx;
 pub mod portable;
 mod secure_input;
 mod settings;
+mod screen_ocr;
 mod shortcut;
 mod signal_handle;
 mod transcription_coordinator;
@@ -995,6 +996,9 @@ pub fn run(cli_args: CliArgs) {
             // (runtime-only, same as --debug). It overrides the persisted
             // caption_translate* settings when present. Applies to the headless
             // and GUI paths alike, so it is set before the headless early return.
+            if cli_args.caption_ocr {
+                screen_ocr::set_cli_enabled(true);
+            }
             if cli_args.caption_translate {
                 let settings = get_settings(app.handle());
                 let raw_glossary = cli_args

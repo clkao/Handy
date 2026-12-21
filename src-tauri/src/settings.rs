@@ -413,6 +413,13 @@ pub struct AppSettings {
     /// (when caption translation is on), so the last line can be read.
     #[serde(default = "default_caption_hold_ms")]
     pub caption_hold_ms: u64,
+    /// Caption mode: OCR the slide on screen and add its text to the
+    /// translation glossary (dynamic hot words).
+    #[serde(default)]
+    pub caption_ocr: bool,
+    /// How often the slide screen OCR refresh runs, in milliseconds.
+    #[serde(default = "default_caption_ocr_interval_ms")]
+    pub caption_ocr_interval_ms: u64,
     #[serde(default)]
     pub custom_words: Vec<String>,
     #[serde(default)]
@@ -588,6 +595,10 @@ fn default_caption_translate_url() -> String {
 
 fn default_caption_hold_ms() -> u64 {
     3500
+}
+
+fn default_caption_ocr_interval_ms() -> u64 {
+    2500
 }
 
 fn default_word_correction_threshold() -> f64 {
@@ -953,6 +964,8 @@ pub fn get_default_settings() -> AppSettings {
         caption_translate_glossary: String::new(),
         caption_translate_url: default_caption_translate_url(),
         caption_hold_ms: default_caption_hold_ms(),
+        caption_ocr: false,
+        caption_ocr_interval_ms: default_caption_ocr_interval_ms(),
         custom_words: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),

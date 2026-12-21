@@ -90,4 +90,9 @@ pub struct CliArgs {
     /// (default: http://127.0.0.1:18090).
     #[arg(long, value_name = "URL")]
     pub caption_translate_url: Option<String>,
+
+    /// Caption mode: OCR the slide on screen and feed its text into the
+    /// translation glossary (dynamic hot words). Runtime-only (not persisted).
+    #[arg(long)]
+    pub caption_ocr: bool,
 }

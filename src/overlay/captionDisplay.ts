@@ -24,7 +24,11 @@ export interface Span {
 export interface DisplayState {
   current: Span[]; // the active caption line
   prev: Span[]; // the scrolled-up history line
-  partial: string; // the ASR source partial (plain)
+  partial: string; // the ASR live tail (uncommitted), plain
+  /** The source row as the reader sees it: the committed assembly + the live tail. */
+  source: string;
+  /** The source row's printed lines, oldest first (whole sentences). */
+  sourceHistory: string[];
 }
 
 interface Item {
@@ -146,6 +150,87 @@ function commonPrefixLen(a: string, b: string): number {
 
 const SENTENCE_TERMINATORS = new Set([".", "!", "?", "。", "！", "？"]);
 
+/** CJK / fullwidth codepoints: an assembly that crosses one takes no space. */
+const CJK_CHAR_RE = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+/** The source row's two bounds (a commit is one ASR chunk; punctuation may be
+ * missing for a whole utterance): pause prints the row, and so does a row that
+ * reaches SOURCE_MAX_CHARS without a terminator. */
+export const SOURCE_PAUSE_SEC = 1.0;
+export const SOURCE_MAX_CHARS = 160;
+
+/** Join a committed chunk onto the source text being assembled. */
+function joinSource(left: string, right: string): string {
+  if (!left) return right.replace(/^\s+/, "");
+  if (!right) return left;
+  if (/\s$/.test(left) || /^\s/.test(right)) return left + right;
+  if (CJK_CHAR_RE.test(left[left.length - 1]) || CJK_CHAR_RE.test(right[0])) {
+    return left + right;
+  }
+  return left + " " + right;
+}
+
+const CJK_CLASS =
+  "\\u3000-\\u303f\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef";
+const DIFF_TOKEN_RE = new RegExp(`\\s*(?:[${CJK_CLASS}]|[^\\s${CJK_CLASS}]+)`, "gu");
+
+function isCjkChar(ch: string): boolean {
+  return CJK_CHAR_RE.test(ch);
+}
+
+/** Merge consecutive single-CJK-char tokens into pairs (2 chars per reveal step). */
+function mergeCjkPairs(tokens: string[]): string[] {
+  const out: string[] = [];
+  let buf = "";
+  for (const tok of tokens) {
+    if (tok.length === 1 && isCjkChar(tok)) {
+      buf += tok;
+      if (buf.length >= 2) {
+        out.push(buf);
+        buf = "";
+      }
+    } else {
+      if (buf) {
+        out.push(buf);
+        buf = "";
+      }
+      out.push(tok);
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+function runsText(spans: Span[]): string {
+  return spans.map((s) => s.text).join("");
+}
+
+/**
+ * The frames the active row is revealed in, from what is on screen to the
+ * model's line (WLK overlay.py `reveal_steps`). A line that only GREW types its
+ * delta on unit by unit so the reader watches the sentence continue; anything
+ * else — a new caption, a rewrite, a draft replaced by its final — appears at
+ * once. Each step is a prefix of `target`, so its styles are the model's own.
+ */
+export function revealSteps(shown: Span[], target: Span[]): Span[][] {
+  const shownText = runsText(shown);
+  const targetText = runsText(target);
+  if (!target.length || !shownText || !targetText.startsWith(shownText)) {
+    return target.length ? [target.slice()] : [];
+  }
+  let cur = shownText;
+  const steps: Span[][] = [];
+  const delta = targetText.slice(shownText.length);
+  const units = mergeCjkPairs(delta.match(DIFF_TOKEN_RE) ?? []);
+  for (const unit of units) {
+    const needsSpace =
+      !!cur && !!unit && !unit.startsWith(" ") && !cur.endsWith(" ") && !isCjkChar(unit[0]);
+    cur = needsSpace ? cur + " " + unit : cur + unit;
+    steps.push(truncateSpans(target, cur.length));
+  }
+  return steps.length ? steps : [target.slice()];
+}
+
 /** Split a caption text at sentence terminators: [complete sentences, trailing fragment]. */
 export function splitSentences(text: string): [string[], string] {
   const sentences: string[] = [];
@@ -185,8 +270,12 @@ export class CaptionDisplay {
   private queuedDraft: Item | null = null;
   private enPrevSentIdx = -1;
   private enLineSent = -1;
-  // source partial
+  // source column: the live tail (the rolling hypothesis) and the row the
+  // commits assemble, which the reader keeps as printed lines
   private partial = "";
+  private srcCommitted = ""; // committed text not yet promoted
+  private srcHistory: string[] = []; // promoted (printed) source lines
+  private srcCommitAt: number; // the last commit, for the pause bound
   private lastPartial = "";
   private lastState: DisplayState | null = null;
   private dirty = false;
@@ -195,22 +284,66 @@ export class CaptionDisplay {
     this.hold = holdSec;
     this.clock = clock;
     this.partialShownAt = clock();
+    this.srcCommitAt = clock();
     this.enShownAt = -holdSec;
   }
 
   // ---- feed methods ----
 
-  /** Set the source partial (rolling, uncommitted ASR tail); monotonic. */
+  /** Set the source row's live tail (rolling, uncommitted ASR hypothesis); monotonic. */
   setPartial(text: string): void {
     text = stripHyPlaceholder(text || "");
     const cur = this.partial;
-    if (text && cur && text.length < cur.length) return;
-    this.partial = text;
+    const tail = this.liveTail(text);
+    if (tail && cur && tail.length < cur.length) return;
+    this.partial = tail;
     this.partialShownAt = this.clock();
+  }
+
+  /** The part of a rolling hypothesis the source row does not already say. */
+  private liveTail(text: string): string {
+    const committed = this.srcCommitted;
+    if (committed && text.startsWith(committed)) {
+      return text.slice(committed.length).replace(/^\s+/, "");
+    }
+    return text;
   }
 
   clearPartial(): void {
     this.partial = "";
+  }
+
+  /** Commit one ASR chunk into the source row (assembled into sentences). */
+  finalSource(text: string): void {
+    text = stripHyPlaceholder(text || "");
+    const commit = text.trim();
+    if (!commit) return;
+    const tail = this.partial.trim();
+    this.partial = tail.startsWith(commit)
+      ? tail.slice(commit.length).replace(/^\s+/, "")
+      : "";
+    this.srcCommitted = joinSource(this.srcCommitted, commit);
+    this.partialShownAt = this.clock();
+    this.srcCommitAt = this.clock();
+    this.promoteSourceRow();
+    this.dirty = true;
+  }
+
+  private sourceRow(): string {
+    return joinSource(this.srcCommitted, this.partial);
+  }
+
+  /** Print the assembly's completed sentences; keep the trailing fragment. */
+  private promoteSourceRow(): void {
+    const [complete, fragment] = splitSentences(this.srcCommitted);
+    for (const s of complete) {
+      if (s.trim()) this.srcHistory.push(s.trim());
+    }
+    this.srcCommitted = fragment;
+    if (this.srcCommitted.length >= SOURCE_MAX_CHARS) {
+      if (this.srcCommitted.trim()) this.srcHistory.push(this.srcCommitted.trim());
+      this.srcCommitted = "";
+    }
   }
 
   /** Provisional (draft) translation — with the append effect + sentence routing. */
@@ -583,7 +716,25 @@ export class CaptionDisplay {
     const minShow = Math.max(1.0, this.hold / 2);
     let curChanged = false;
     let prevChanged = false;
-    if (this.queue.length && now - this.enShownAt >= Math.min(this.hold, minShow)) {
+    // the source row's pause bound: an assembly the ASR never terminates must
+    // still become a printed line (a live tail means the ASR is still rolling).
+    if (
+      this.srcCommitted &&
+      !this.partial &&
+      now - this.srcCommitAt >= SOURCE_PAUSE_SEC
+    ) {
+      this.srcHistory.push(this.srcCommitted.trim());
+      this.srcCommitted = "";
+      curChanged = true;
+    }
+    // How long the shown line holds before a queued item takes over. A shown
+    // FINAL holds for the full `hold` before a queued DRAFT can displace it (the
+    // reader keeps the committed caption; drafts never preempt committed
+    // content); back-to-back finals keep the shorter min-show for pacing.
+    const nextIsDraft = this.queue.length > 0 && !this.queue[0].isFinal;
+    const releaseAfter =
+      this.enIsFinal && nextIsDraft ? this.hold : Math.min(this.hold, minShow);
+    if (this.queue.length && now - this.enShownAt >= releaseAfter) {
       const item = this.queue.shift()!;
       const { spans, plain, isFinal, amend } = item;
       this.enCurrentSent = item.sentIdx;
@@ -665,12 +816,19 @@ export class CaptionDisplay {
       current: this.enSpans.slice(),
       prev: this.enPrevSpans.slice(),
       partial: this.partial,
+      source: this.sourceRow(),
+      sourceHistory: this.srcHistory.slice(),
     };
     if (
       this.lastState &&
       state.current.length === this.lastState.current.length &&
       state.prev.length === this.lastState.prev.length &&
       state.partial === this.lastState.partial &&
+      state.source === this.lastState.source &&
+      state.sourceHistory.length === this.lastState.sourceHistory.length &&
+      state.sourceHistory.every(
+        (s, i) => s === this.lastState!.sourceHistory[i],
+      ) &&
       state.current.every(
         (s, i) =>
           s.text === this.lastState!.current[i].text &&
@@ -693,6 +851,8 @@ export class CaptionDisplay {
       current: this.enSpans.slice(),
       prev: this.enPrevSpans.slice(),
       partial: this.partial,
+      source: this.sourceRow(),
+      sourceHistory: this.srcHistory.slice(),
     };
   }
 }

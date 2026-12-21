@@ -2296,8 +2296,8 @@ dependencies = [
 
 [[package]]
 name = "gguf"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "libc",
@@ -2577,7 +2577,9 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-image-io",
  "objc2-service-management",
+ "objc2-vision",
  "once_cell",
  "rdev",
  "regex",
@@ -3299,8 +3301,8 @@ dependencies = [
 
 [[package]]
 name = "kernels"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3472,8 +3474,8 @@ dependencies = [
 
 [[package]]
 name = "lunatic-asr"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "model",
@@ -3653,8 +3655,8 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3666,6 +3668,7 @@ dependencies = [
  "libc",
  "memmap2",
  "quant",
+ "serde",
  "serde_json",
  "sidecar",
  "tempfile",
@@ -4137,6 +4140,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+]
+
+[[package]]
 name = "objc2-io-surface"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4235,6 +4249,17 @@ checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-vision"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfc194758a2d5d7540b1ad283bfb9ca318ec608991892326e95b428230b2689b"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
+ "objc2-image-io",
 ]
 
 [[package]]
@@ -4921,8 +4946,8 @@ dependencies = [
 
 [[package]]
 name = "quant"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "gguf",
@@ -5923,8 +5948,8 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sidecar"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "gguf",
@@ -7824,8 +7849,8 @@ checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 
 [[package]]
 name = "vk"
-version = "0.5.9"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.5.9#ef62437824b793b55626edd2e992d43dbb3cc8dc"
+version = "0.6.0"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.0#a0b1b95dd2296b83b02ee99df6fda6f8eadda800"
 dependencies = [
  "anyhow",
  "ash",
