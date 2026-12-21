@@ -5,11 +5,10 @@
 //! (`lunatic-local serve` running Hy-MT3-1.8B) and emits
 //! [`StreamTranslationEvent`]s that the overlay renders under the source line.
 //!
-//! Two levels of output, both in the same event:
-//! - `committed`: translations of sentences the ASR has committed;
-//! - `tentative`: a draft translation of the current, still-uncommitted
-//!   sentence (the ASR `partial` tail plus any committed-but-unpunctuated
-//!   remainder), refreshed at most every [`DRAFT_MIN_INTERVAL`].
+//! Committed sentences are translated and emitted as
+//! [`StreamTranslationEvent`]s (`committed` grows; `tentative` is unused —
+//! provisional drafts are not displayed). A segment is committed on a sentence
+//! terminator, a 1 s pause with no new committed text, or the length cap.
 //!
 //! The event also carries EWMA latencies: `asr_ms` (from the first appearance
 //! of a sentence's words as partial text to the moment it commits) and `mt_ms`
@@ -47,10 +46,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_TOKENS: u32 = 256;
 const FINALIZE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Minimum spacing between two draft (tentative) translation requests.
-const DRAFT_MIN_INTERVAL: Duration = Duration::from_millis(250);
-/// Drafts shorter than this (trimmed) are skipped.
-const DRAFT_MIN_CHARS: usize = 4;
+/// A pending source segment with no new committed text for this long is
+/// committed and translated (Cohere does not reliably emit punctuation in the
+/// committed stream, so a pause is the sentence boundary).
+const SEGMENT_PAUSE: Duration = Duration::from_millis(1000);
+/// A pending segment this long (in chars) is committed without waiting for a
+/// pause or a terminator.
+const SEGMENT_MAX_CHARS: usize = 40;
 /// EWMA smoothing factor for the latency readout (same as the WLK captioning).
 const EWMA_ALPHA: f64 = 0.3;
 
@@ -264,25 +266,21 @@ impl LatencyEwma {
     }
 }
 
-fn emit_translation(app: &AppHandle, committed: &str, tentative: &str, latency: &LatencyEwma) {
+fn emit_translation(app: &AppHandle, committed: &str, latency: &LatencyEwma) {
     let _ = StreamTranslationEvent {
         committed: committed.to_string(),
-        tentative: tentative.to_string(),
+        tentative: String::new(),
         latency: Some(latency.snapshot()),
     }
     .emit(app);
 }
 
-/// Translate one segment on the calling thread (blocking), streaming the
-/// tentative text into the event bus. Returns `(text, elapsed)` or `None` on
-/// failure (logged).
+/// Translate one segment on the calling thread (blocking). Returns
+/// `(text, elapsed)` or `None` on failure (logged).
 fn translate_segment(
     client: &reqwest::Client,
     cfg: &TranslateConfig,
-    app: &AppHandle,
     source: &str,
-    committed_so_far: &str,
-    latency: &LatencyEwma,
 ) -> Option<(String, Duration)> {
     let started = Instant::now();
     // Source-side hot-word correction (handy's fuzzy custom-word matcher on the
@@ -298,11 +296,8 @@ fn translate_segment(
         );
         corrected.as_str()
     };
-    let result = tauri::async_runtime::block_on(translate_streaming_async(
-        client, cfg, source, |acc| {
-            emit_translation(app, committed_so_far, acc, latency);
-        },
-    ));
+    let result =
+        tauri::async_runtime::block_on(translate_streaming_async(client, cfg, source, |_| {}));
     let elapsed = started.elapsed();
     match result {
         Ok(text) => {
@@ -354,15 +349,6 @@ fn split_first_sentence(s: &str) -> Option<(String, String)> {
         }
     }
     None
-}
-
-/// The source text of the in-progress sentence: the committed-but-unfinished
-/// remainder followed by the ASR's tentative tail.
-fn draft_source(pending: &str, tentative: &str) -> String {
-    let mut s = String::with_capacity(pending.len() + tentative.len());
-    s.push_str(pending);
-    s.push_str(tentative);
-    s.trim().to_string()
 }
 
 enum CaptionCmd {
@@ -448,152 +434,98 @@ fn translator_thread(app: AppHandle, mut cfg: TranslateConfig, rx: mpsc::Receive
 
     // Source text already consumed (the append-only prefix of the snapshots).
     let mut consumed = String::new();
-    // Committed source text after the last complete sentence.
+    // Committed source text not yet translated (waiting for a segment boundary).
     let mut pending = String::new();
-    // Latest tentative tail (the ASR partial, uncommitted).
-    let mut tentative = String::new();
+    // When `pending` last grew (for the pause boundary).
+    let mut pending_since: Option<Instant> = None;
     // Committed translation so far.
     let mut translated = String::new();
-    // The draft (tentative) translation: source it was made from and its text.
-    let mut draft_src = String::new();
-    let mut last_draft_at: Option<Instant> = None;
-    // When the current sentence's words first showed up as tentative text.
+    // When the current segment's words first showed up in the stream.
     let mut asr_started: Option<Instant> = None;
     let mut latency = LatencyEwma::default();
 
-    /// Handle one Update: append newly committed text, translate any complete
-    /// sentences, then (if due) refresh the draft of the in-progress sentence.
-    macro_rules! handle_update {
-        ($committed:expr, $tentative:expr) => {{
-            let snapshot: String = $committed;
-            let tail: String = $tentative;
-            let new_text = if let Some(rest) = snapshot.strip_prefix(consumed.as_str()) {
-                rest.to_string()
-            } else {
-                // Not an append-only snapshot (should not happen): resync.
-                consumed.clear();
-                pending.clear();
-                translated.clear();
-                draft_src.clear();
-                snapshot.clone()
-            };
-            if !new_text.is_empty() {
-                consumed.push_str(&new_text);
-                pending.push_str(&new_text);
-            }
-            tentative = tail;
-            if asr_started.is_none()
-                && (!pending.trim().is_empty() || !tentative.trim().is_empty())
-            {
-                asr_started = Some(Instant::now());
-            }
-            let mut changed = false;
-            while let Some((sentence, rest)) = split_first_sentence(&pending) {
-                pending = rest;
-                let sentence = sentence.trim().to_string();
-                if sentence.is_empty() {
-                    continue;
-                }
-                if let Some((t, elapsed)) = translate_segment(
-                    &client,
-                    &cfg,
-                    &app,
-                    &sentence,
-                    &translated,
-                    &latency,
-                ) {
+    /// Translate one committed segment, append it, and emit the update.
+    macro_rules! commit_segment {
+        ($seg:expr) => {{
+            let seg = $seg.trim().to_string();
+            if !seg.is_empty() {
+                if let Some((t, elapsed)) = translate_segment(&client, &cfg, &seg) {
                     append_translation(&mut translated, &t);
                     latency.record_mt(elapsed.as_secs_f64());
                     if let Some(started) = asr_started.take() {
                         latency.record_asr(started.elapsed().as_secs_f64());
                     }
-                    changed = true;
-                    // The sentence that turned into a committed translation is
-                    // no longer the draft; force a fresh draft for the rest.
-                    draft_src.clear();
+                    emit_translation(&app, &translated, &latency);
                 }
-            }
-            if changed {
-                emit_translation(&app, &translated, "", &latency);
-            }
-
-            // Draft translation of the in-progress sentence (provisional
-            // caption), refreshed at most every DRAFT_MIN_INTERVAL.
-            let src = draft_source(&pending, &tentative);
-            let due = src != draft_src
-                && src.chars().count() >= DRAFT_MIN_CHARS
-                && last_draft_at.map_or(true, |t| t.elapsed() >= DRAFT_MIN_INTERVAL);
-            if due {
-                last_draft_at = Some(Instant::now());
-                if let Some((t, elapsed)) =
-                    translate_segment(&client, &cfg, &app, &src, &translated, &latency)
-                {
-                    latency.record_mt(elapsed.as_secs_f64());
-                    draft_src = src;
-                    emit_translation(&app, &translated, &t, &latency);
-                }
-            } else if src.is_empty() && !draft_src.is_empty() {
-                draft_src.clear();
-                emit_translation(&app, &translated, "", &latency);
             }
         }};
     }
 
     loop {
-        // Wait for a command, waking early when a throttled draft is due.
-        let wait = {
-            let src = draft_source(&pending, &tentative);
-            let draft_due = src != draft_src && src.chars().count() >= DRAFT_MIN_CHARS;
-            if draft_due {
-                last_draft_at
-                    .map(|t| DRAFT_MIN_INTERVAL.saturating_sub(t.elapsed()))
-                    .unwrap_or(Duration::ZERO)
-            } else {
-                Duration::from_millis(250)
+        // Wait for a command, waking at the pause boundary when pending text is
+        // waiting for its segment boundary.
+        let wait = match pending_since {
+            Some(since) if !pending.trim().is_empty() => {
+                SEGMENT_PAUSE.saturating_sub(since.elapsed())
             }
+            _ => Duration::from_millis(250),
         };
         match rx.recv_timeout(wait) {
             Ok(CaptionCmd::Update {
                 committed,
-                tentative: tail,
+                tentative: _tail,
             }) => {
-                handle_update!(committed, tail);
+                let snapshot: String = committed;
+                let new_text = if let Some(rest) = snapshot.strip_prefix(consumed.as_str()) {
+                    rest.to_string()
+                } else {
+                    // Not an append-only snapshot (should not happen): resync.
+                    consumed.clear();
+                    pending.clear();
+                    translated.clear();
+                    snapshot.clone()
+                };
+                if !new_text.is_empty() {
+                    consumed.push_str(&new_text);
+                    pending.push_str(&new_text);
+                    pending_since = Some(Instant::now());
+                }
+                if asr_started.is_none() && !pending.trim().is_empty() {
+                    asr_started = Some(Instant::now());
+                }
+                // Terminator boundaries, then the length cap (no punctuation
+                // from the ASR is normal: a long pending segment commits whole).
+                while let Some((sentence, rest)) = split_first_sentence(&pending) {
+                    pending = rest;
+                    commit_segment!(sentence);
+                }
+                if pending.chars().count() >= SEGMENT_MAX_CHARS {
+                    let seg = std::mem::take(&mut pending);
+                    pending_since = None;
+                    commit_segment!(seg);
+                }
             }
             Ok(CaptionCmd::SetGlossary(glossary)) => {
                 cfg.glossary = combine_glossary(&static_glossary, &glossary);
             }
             Ok(CaptionCmd::Finalize(reply)) => {
-                let tail = draft_source(&pending, &tentative);
-                pending.clear();
-                tentative.clear();
-                if !tail.is_empty() {
-                    if let Some((t, elapsed)) =
-                        translate_segment(&client, &cfg, &app, &tail, &translated, &latency)
-                    {
-                        append_translation(&mut translated, &t);
-                        latency.record_mt(elapsed.as_secs_f64());
-                    }
-                }
-                emit_translation(&app, &translated, "", &latency);
+                let tail = std::mem::take(&mut pending);
+                pending_since = None;
+                commit_segment!(tail);
+                emit_translation(&app, &translated, &latency);
                 let _ = reply.send(translated.clone());
                 break;
             }
             Ok(CaptionCmd::Cancel) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                // No new input: refresh a due draft (throttled).
-                let src = draft_source(&pending, &tentative);
-                let due = src != draft_src
-                    && src.chars().count() >= DRAFT_MIN_CHARS
-                    && last_draft_at.map_or(true, |t| t.elapsed() >= DRAFT_MIN_INTERVAL);
-                if due {
-                    last_draft_at = Some(Instant::now());
-                    if let Some((t, elapsed)) =
-                        translate_segment(&client, &cfg, &app, &src, &translated, &latency)
-                    {
-                        latency.record_mt(elapsed.as_secs_f64());
-                        draft_src = src;
-                        emit_translation(&app, &translated, &t, &latency);
-                    }
+                // Pause boundary: pending text with no growth for SEGMENT_PAUSE
+                // is a segment.
+                if !pending.trim().is_empty()
+                    && pending_since.is_some_and(|s| s.elapsed() >= SEGMENT_PAUSE)
+                {
+                    let seg = std::mem::take(&mut pending);
+                    pending_since = None;
+                    commit_segment!(seg);
                 }
             }
         }
@@ -676,10 +608,4 @@ mod tests {
         assert_eq!(build_glossary("", &[]), "");
     }
 
-    #[test]
-    fn draft_source_joins_pending_and_tail() {
-        assert_eq!(draft_source("今天天氣", "很好。"), "今天天氣很好。");
-        assert_eq!(draft_source("Hello", " world"), "Hello world");
-        assert_eq!(draft_source("", "   "), "");
-    }
 }
