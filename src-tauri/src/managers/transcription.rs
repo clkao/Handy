@@ -891,7 +891,12 @@ impl TranscriptionManager {
             Some(crate::translate::TranslateConfig {
                 base_url: settings.caption_translate_url.clone(),
                 target_lang: settings.caption_translate_lang.clone(),
-                glossary: settings.caption_translate_glossary.clone(),
+                glossary: crate::translate::build_glossary(
+                    &settings.caption_translate_glossary,
+                    &settings.custom_words,
+                ),
+                custom_words: settings.custom_words.clone(),
+                word_correction_threshold: settings.word_correction_threshold,
             })
         });
         if let Some(previous) = self.caption_translator.lock().unwrap().take() {

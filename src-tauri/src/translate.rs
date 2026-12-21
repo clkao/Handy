@@ -63,7 +63,7 @@ static CLI_OVERRIDE: Mutex<Option<TranslateConfig>> = Mutex::new(None);
 /// translation on, no paste.
 static SESSION_CAPTION: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct TranslateConfig {
     /// Base URL of the OpenAI-compatible translation server, e.g.
     /// `http://127.0.0.1:18090`.
@@ -73,6 +73,53 @@ pub struct TranslateConfig {
     /// Optional glossary text (e.g. `半導體 = semiconductor; 台積電 = TSMC`).
     /// Kept identical across requests in a stream so the prefix cache hits.
     pub glossary: String,
+    /// handy's custom words: used for the glossary prompt and for the
+    /// post-hoc source correction (apply_custom_words).
+    pub custom_words: Vec<String>,
+    /// Word correction threshold (handy's `word_correction_threshold`).
+    pub word_correction_threshold: f64,
+}
+
+/// Build the glossary text from the free-form glossary setting and handy's
+/// custom words: entries containing `=` are `source = target` term pairs;
+/// bare entries are terms that must stay unchanged (proper nouns etc.).
+/// The result goes into the fixed instruction prefix, so it must be identical
+/// across the sentences of a stream (it is — built once at translator start).
+pub fn build_glossary(extra: &str, custom_words: &[String]) -> String {
+    let mut pairs: Vec<String> = Vec::new();
+    let mut keep: Vec<String> = Vec::new();
+    let mut push = |item: &str| {
+        let item = item.trim();
+        if item.is_empty() {
+            return;
+        }
+        if item.contains('=') {
+            if !pairs.iter().any(|p| p == item) {
+                pairs.push(item.to_string());
+            }
+        } else if !keep.iter().any(|k| k == item) {
+            keep.push(item.to_string());
+        }
+    };
+    for item in extra.split([';', '\n']) {
+        push(item);
+    }
+    for item in custom_words {
+        push(item);
+    }
+    let mut out = String::new();
+    if !pairs.is_empty() {
+        out.push_str("Glossary (use exactly these translations): ");
+        out.push_str(&pairs.join("; "));
+    }
+    if !keep.is_empty() {
+        if !out.is_empty() {
+            out.push_str(". ");
+        }
+        out.push_str("Keep these terms unchanged: ");
+        out.push_str(&keep.join(", "));
+    }
+    out
 }
 
 impl TranslateConfig {
@@ -85,7 +132,7 @@ impl TranslateConfig {
         );
         let glossary = self.glossary.trim();
         if !glossary.is_empty() {
-            p.push_str("\nGlossary (use exactly these translations): ");
+            p.push('\n');
             p.push_str(glossary);
         }
         p
@@ -238,6 +285,19 @@ fn translate_segment(
     latency: &LatencyEwma,
 ) -> Option<(String, Duration)> {
     let started = Instant::now();
+    // Source-side hot-word correction (handy's fuzzy custom-word matcher on the
+    // committed source before it reaches the MT).
+    let corrected;
+    let source = if cfg.custom_words.is_empty() {
+        source
+    } else {
+        corrected = crate::audio_toolkit::apply_custom_words(
+            source,
+            &cfg.custom_words,
+            cfg.word_correction_threshold,
+        );
+        corrected.as_str()
+    };
     let result = tauri::async_runtime::block_on(translate_streaming_async(
         client, cfg, source, |acc| {
             emit_translation(app, committed_so_far, acc, latency);
@@ -545,7 +605,8 @@ mod tests {
         let cfg = TranslateConfig {
             base_url: "http://127.0.0.1:18090".into(),
             target_lang: "English".into(),
-            glossary: "台積電 = TSMC".into(),
+            glossary: "Glossary (use exactly these translations): 台積電 = TSMC".into(),
+            ..Default::default()
         };
         let p = cfg.prompt("今天天氣很好。");
         assert!(p.starts_with(
@@ -569,6 +630,23 @@ mod tests {
         let (s, rest) = split_first_sentence("今天天氣很好。明天會下雨").unwrap();
         assert_eq!(s, "今天天氣很好。");
         assert_eq!(rest, "明天會下雨");
+    }
+
+    #[test]
+    fn glossary_from_custom_words() {
+        let g = build_glossary(
+            "半導體 = semiconductor",
+            &[
+                "台積電 = TSMC".to_string(),
+                "Earendil".to_string(),
+                "半導體 = semiconductor".to_string(),
+            ],
+        );
+        assert_eq!(
+            g,
+            "Glossary (use exactly these translations): 半導體 = semiconductor; 台積電 = TSMC. Keep these terms unchanged: Earendil"
+        );
+        assert_eq!(build_glossary("", &[]), "");
     }
 
     #[test]

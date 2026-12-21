@@ -52,7 +52,7 @@ const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
 
 // Caption mode: a full-width bottom bar, like the WLK caption overlay
 // (prev row 50 + active row 100).
-const OVERLAY_CAPTION_HEIGHT: f64 = 150.0;
+const OVERLAY_CAPTION_HEIGHT: f64 = 160.0;
 
 /// Overlay window size (logical) for a given UI state.
 fn overlay_dimensions(state: &str) -> (f64, f64) {

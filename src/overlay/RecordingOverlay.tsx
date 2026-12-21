@@ -84,6 +84,10 @@ const RecordingOverlay: React.FC = () => {
   });
   const displayRef = useRef<CaptionDisplay | null>(null);
   const lastTransRef = useRef({ committed: "", tentative: "" });
+  // Caption "both" mode source rows: the newest committed source line, and the
+  // live ASR tail (the model's `partial`).
+  const [captionSource, setCaptionSource] = useState("");
+  const lastSourceRef = useRef({ committed: "", tentative: "" });
 
   const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
   // Live-text scroll-back: the text region "sticks" to the newest line while the
@@ -115,6 +119,8 @@ const RecordingOverlay: React.FC = () => {
             () => performance.now() / 1000,
           );
           lastTransRef.current = { committed: "", tentative: "" };
+          lastSourceRef.current = { committed: "", tentative: "" };
+          setCaptionSource("");
           setCaptionView({ current: [], prev: [], partial: "" });
           setStreamText({ committed: "", tentative: "" });
           setStreamTranslation({ committed: "", tentative: "", latency: null });
@@ -167,6 +173,23 @@ const RecordingOverlay: React.FC = () => {
       });
 
       const unlistenStream = await events.streamTextEvent.listen((event) => {
+        const display = displayRef.current;
+        if (display) {
+          const payload = event.payload;
+          const prev = lastSourceRef.current;
+          if (
+            payload.committed !== prev.committed &&
+            payload.committed.startsWith(prev.committed)
+          ) {
+            const delta = payload.committed.slice(prev.committed.length).trim();
+            if (delta) setCaptionSource(delta);
+          }
+          lastSourceRef.current = {
+            committed: payload.committed,
+            tentative: payload.tentative,
+          };
+          display.setPartial(payload.tentative);
+        }
         setStreamText(event.payload);
       });
 
@@ -335,9 +358,10 @@ const RecordingOverlay: React.FC = () => {
     </div>
   );
 
-  // ---- Caption overlay: the WLK caption bar (target rows only) ----
-  // Full-width bottom bar, black 0.85; prev line 28pt bold at half white above
-  // the 42pt bold white active line; drafts dim (opacity .55), committed bright.
+  // ---- Caption overlay: the WLK caption bar ("both" layout) ----
+  // Full-width bottom bar, black 0.85: the 42pt bold white active target line on
+  // top, the newest committed source line (19pt muted), and the live ASR tail
+  // (16pt dim italic) at the bottom. Drafts dim (opacity .55), committed bright.
   if (state === "caption") {
     const renderSpans = (spans: DisplayState["current"]) =>
       spans.map((sp, i) => (
@@ -350,11 +374,12 @@ const RecordingOverlay: React.FC = () => {
       ));
     return (
       <div className="caption-bar">
-        <div className="caption-row caption-prev">
-          {renderSpans(captionView.prev)}
-        </div>
         <div className="caption-row caption-cur">
           {renderSpans(captionView.current)}
+        </div>
+        <div className="caption-row caption-src">{captionSource}</div>
+        <div className="caption-row caption-partial">
+          {captionView.partial}
         </div>
       </div>
     );

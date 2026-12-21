@@ -997,6 +997,10 @@ pub fn run(cli_args: CliArgs) {
             // and GUI paths alike, so it is set before the headless early return.
             if cli_args.caption_translate {
                 let settings = get_settings(app.handle());
+                let raw_glossary = cli_args
+                    .caption_translate_glossary
+                    .clone()
+                    .unwrap_or(settings.caption_translate_glossary.clone());
                 translate::set_cli_override(translate::TranslateConfig {
                     base_url: cli_args
                         .caption_translate_url
@@ -1006,10 +1010,9 @@ pub fn run(cli_args: CliArgs) {
                         .caption_translate_lang
                         .clone()
                         .unwrap_or(settings.caption_translate_lang.clone()),
-                    glossary: cli_args
-                        .caption_translate_glossary
-                        .clone()
-                        .unwrap_or(settings.caption_translate_glossary.clone()),
+                    glossary: translate::build_glossary(&raw_glossary, &settings.custom_words),
+                    custom_words: settings.custom_words.clone(),
+                    word_correction_threshold: settings.word_correction_threshold,
                 });
             }
 
