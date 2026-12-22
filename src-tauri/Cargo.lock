@@ -683,8 +683,8 @@ dependencies = [
 
 [[package]]
 name = "cancel"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
 ]
@@ -2304,8 +2304,8 @@ dependencies = [
 
 [[package]]
 name = "gguf"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "libc",
@@ -3309,8 +3309,8 @@ dependencies = [
 
 [[package]]
 name = "kernels"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3482,8 +3482,8 @@ dependencies = [
 
 [[package]]
 name = "lunatic-asr"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "model",
@@ -3663,8 +3663,8 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3676,6 +3676,7 @@ dependencies = [
  "kernels",
  "libc",
  "memmap2",
+ "moe-cache",
  "prefix-cache",
  "quant",
  "serde",
@@ -3683,6 +3684,16 @@ dependencies = [
  "sidecar",
  "tempfile",
  "vk",
+]
+
+[[package]]
+name = "moe-cache"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "libc",
 ]
 
 [[package]]
@@ -4840,8 +4851,8 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prefix-cache"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 
 [[package]]
 name = "prettyplease"
@@ -4961,8 +4972,8 @@ dependencies = [
 
 [[package]]
 name = "quant"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "gguf",
@@ -5964,8 +5975,8 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sidecar"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "gguf",
@@ -7865,13 +7876,14 @@ checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 
 [[package]]
 name = "vk"
-version = "0.6.1"
-source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.1#36572261ebcf9b087e786b19f08318c79eed9077"
+version = "0.6.2"
+source = "git+https://github.com/lunaroute/lunatic-local?tag=v0.6.2#c30cd85103f38163309960a44b557a86a6f6518c"
 dependencies = [
  "anyhow",
  "ash",
  "bytemuck",
  "cc",
+ "libc",
 ]
 
 [[package]]
